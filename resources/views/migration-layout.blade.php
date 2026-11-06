@@ -6,7 +6,7 @@
     <title>@yield('title') · Arcane Tech</title>
     <link rel="stylesheet" href="/migration.css">
 </head>
-<body>
+<body class="@yield('body-class')">
 <main>
     <header><span class="brand">ARCANE TECH</span><span class="tag">TEST STAGING</span></header>
     @yield('content')

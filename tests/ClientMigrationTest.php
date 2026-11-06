@@ -139,7 +139,7 @@ final class ClientMigrationTest extends TestCase
 
         $this->post($status.'/google')->assertNotFound();
         $this->get($job->link)->assertStatus(303);
-        $this->get($status)->assertSee('Waiting for Google authorization')->assertDontSee('Simulate Google');
+        $this->get($status)->assertSee('Connect your Google mailbox')->assertDontSee('Simulate Google');
         $this->post($status.'/mock/google')->assertConflict();
         $response = $this->post($status.'/google')->assertStatus(303);
         parse_str(parse_url($response->headers->get('Location'), PHP_URL_QUERY), $params);
@@ -166,7 +166,13 @@ final class ClientMigrationTest extends TestCase
         Http::assertSentCount(2);
         Http::assertSent(fn ($request) => $request->url() === 'https://oauth2.googleapis.com/token'
             && rtrim(strtr(base64_encode(hash('sha256', $request['code_verifier'], true)), '+/', '-_'), '=') === $params['code_challenge']);
-        $this->get($status)->assertSee('Waiting for operator approval');
+        $this->get($status)->assertSee('Google mailbox connected')->assertSee('Waiting for operator approval')
+            ->assertDontSee('Authorize the Google test mailbox');
+        $this->get('/embed/'.basename($job->link))->assertSee('Google mailbox connected')
+            ->assertDontSee('Open invitation in a new tab');
+        $this->travel(56)->minutes();
+        $this->get($status)->assertSee('Reconnect your Google mailbox')->assertDontSee('Google mailbox connected');
+        $this->travelBack();
         $encrypted = DB::table('migration_requests')->where('id', $job->id)->value('google_token');
         $this->assertNotSame('fixture-token', $encrypted);
         $this->assertSame('fixture-token', Crypt::decryptString($encrypted));
@@ -211,7 +217,7 @@ final class ClientMigrationTest extends TestCase
         config(['migrator.operator_login' => 'operator@example.com']);
         $job = $this->invite('manual', true);
         $embed = '/embed/'.basename($job->link);
-        $this->get($embed)->assertOk()->assertSee('Waiting for Google authorization')
+        $this->get($embed)->assertOk()->assertSee('Connect your Google mailbox')
             ->assertSee('target="_blank"', false)
             ->assertHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https://portal.arcanetechct.com");
         $this->post($embed)->assertMethodNotAllowed();

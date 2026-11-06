@@ -10,16 +10,7 @@
     @endif
 
     @if ($job->google_oauth && in_array($job->status, ['awaiting_authorization', 'awaiting_start'], true))
-        @if ($job->status === 'awaiting_start')
-            <h2>Waiting for operator approval</h2>
-            <p>Google test authorization was recorded. If it has expired, authorize again before the operator starts.</p>
-        @else
-            <h2>Waiting for Google authorization</h2>
-        @endif
-        <form method="post" action="{{ route('google.start', ['id' => $job->id], false) }}" target="_blank" rel="noopener">
-            @csrf
-            <button type="submit">Authorize the Google test mailbox (opens in a new tab)</button>
-        </form>
+        @include('google-authorization-status')
     @elseif ($provider !== null)
         <h2>Simulate {{ $providers[$provider] }} authorization</h2>
         <form method="post" action="{{ route('migration.authorize', ['id' => $job->id, 'provider' => $provider], false) }}">

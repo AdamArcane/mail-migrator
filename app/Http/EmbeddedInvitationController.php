@@ -11,11 +11,12 @@ final class EmbeddedInvitationController
     {
         $job = DB::table('migration_requests')->where('invitation_hash', hash('sha256', $token))
             ->where('google_oauth', true)->where('expires_at', '>', now())
-            ->first(['status']);
+            ->first(['status', 'google_token_expires_at']);
         abort_if($job === null, 404);
 
         return response()->view('embed', [
-            'status' => $job->status,
+            'job' => $job,
+            'refresh' => route('invite.embed', ['token' => $token], false),
             'invite' => route('invite', ['token' => $token], false),
         ], headers: [
             'Content-Security-Policy' => "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https://portal.arcanetechct.com",
