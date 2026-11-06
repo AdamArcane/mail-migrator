@@ -135,7 +135,7 @@ if [[ -n "$s" ]]; then
     source_token="$s/source.oauth-token"
 else
     source_token="$run/source-token"
-    if ! artisan claim-google </dev/null >"$source_token"; then
+    if ! artisan "${ARCANE_CLAIM_ACTION:-claim-google}" </dev/null >"$source_token"; then
         echo 'Could not start the Google test. Confirm browser consent is fresh and the request is awaiting operator approval.' >&2
         exit 1
     fi

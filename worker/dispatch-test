@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+id=$(sudo -n docker compose exec -T -u www-data app php artisan migrator:next-test)
+[[ -n "$id" ]] || exit 0
+[[ "$id" =~ ^[0-9a-f-]{36}$ ]]
+uid=$(id -u)
+saved="$HOME/.config/arcane-imap-worker/destination"
+[[ -s "$saved" && -f "$saved" && ! -L "$saved" && "$(stat -c '%u:%a' "$saved")" == "$uid:600" ]]
+stage=$(mktemp -d "/run/arcane-imap-secrets/arcane-imap-$uid.XXXXXXXX")
+trap 'if [[ -d "$stage" ]]; then rm -f -- "$stage/destination"; rmdir -- "$stage"; fi' EXIT
+install -m 600 -- "$saved" "$stage/destination"
+ARCANE_CLAIM_ACTION=claim-queued-google bash worker/run-test "$id" "$stage" </dev/null

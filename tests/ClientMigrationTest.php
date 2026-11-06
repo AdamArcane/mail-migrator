@@ -205,6 +205,40 @@ final class ClientMigrationTest extends TestCase
         ]);
     }
 
+    public function test_operator_controls_manual_queue_and_embed_is_read_only(): void
+    {
+        $this->configureGoogle();
+        config(['migrator.operator_login' => 'operator@example.com']);
+        $job = $this->invite('manual', true);
+        $embed = '/embed/'.basename($job->link);
+        $this->get($embed)->assertOk()->assertSee('Waiting for Google authorization')
+            ->assertSee('target="_blank"', false)
+            ->assertHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https://portal.arcanetechct.com");
+        $this->post($embed)->assertMethodNotAllowed();
+        $this->get('/operator')->assertForbidden();
+        $this->get('/operator', ['Tailscale-User-Login' => 'other@example.com'])->assertForbidden();
+        $headers = ['Tailscale-User-Login' => 'operator@example.com'];
+        $this->get('/operator', $headers)->assertOk()->assertSee('Create Google test invitation');
+        $this->post('/operator/invites', [], $headers)->assertOk()->assertSee('SuiteDash iframe URL');
+        $start = '/operator/requests/'.$job->id.'/start';
+        $this->post($start, [], $headers)->assertConflict();
+
+        DB::table('migration_requests')->where('id', $job->id)->update([
+            'status' => 'awaiting_start',
+            'google_token' => Crypt::encryptString('fixture-token'),
+            'google_token_expires_at' => now()->addHour(),
+        ]);
+        $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim-queued-google'])->assertExitCode(1);
+        $this->post($start)->assertForbidden();
+        $this->post($start, [], $headers)->assertStatus(303);
+        $this->post($start, [], $headers)->assertConflict();
+        $this->get($embed)->assertSee('Test copy queued by operator');
+        $this->artisan('migrator:next-test')->expectsOutput($job->id)->assertExitCode(0);
+        $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim-queued-google'])
+            ->expectsOutput('fixture-token')->assertExitCode(0);
+        $this->get($embed)->assertSee('Test copy running');
+    }
+
     private function configureGoogle(): void
     {
         config([

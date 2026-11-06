@@ -1,0 +1,44 @@
+@extends('migration-layout')
+@section('title', 'Migration operator')
+@section('content')
+<h1>Migration operator</h1>
+<p>Create Google test invites and manually start copies of <code>Arcane-IMAP-Test</code>.</p>
+@if ($enabled)
+    <form method="post" action="{{ route('operator.create', absolute: false) }}">
+        @csrf
+        <button>Create Google test invitation</button>
+    </form>
+@else
+    <p>Google OAuth and manual start must be configured to create invitations.</p>
+@endif
+<h2>Recent requests</h2>
+<div class="table-wrap">
+<table>
+    <thead><tr><th>Request</th><th>Status</th><th>Action</th></tr></thead>
+    <tbody>
+    @forelse ($jobs as $job)
+        @php
+            $active = \Illuminate\Support\Carbon::parse($job->expires_at)->isFuture();
+            $fresh = $job->google_token_expires_at && \Illuminate\Support\Carbon::parse($job->google_token_expires_at)->gt(now()->addMinutes(5));
+        @endphp
+        <tr>
+            <td><code>{{ $job->id }}</code></td>
+            <td>{{ $active ? str_replace('_', ' ', $job->status) : 'expired or revoked' }}</td>
+            <td>
+                @if ($enabled && $active && $job->status === 'awaiting_start' && $fresh)
+                    <form method="post" action="{{ route('operator.start', ['id' => $job->id], false) }}">
+                        @csrf
+                        <button>Start test copy</button>
+                    </form>
+                @elseif ($active && $job->status === 'awaiting_start')
+                    Fresh consent needed
+                @endif
+            </td>
+        </tr>
+    @empty
+        <tr><td colspan="3">No Google test requests yet.</td></tr>
+    @endforelse
+    </tbody>
+</table>
+</div>
+@endsection

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for manually requested Arcane IMAP tests
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=15s
+AccuracySec=3s
+
+[Install]
+WantedBy=timers.target

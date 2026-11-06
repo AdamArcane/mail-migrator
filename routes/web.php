@@ -2,6 +2,8 @@
 
 use App\Http\ClientMigrationController;
 use App\Http\GoogleConsentController;
+use App\Http\EmbeddedInvitationController;
+use App\Http\OperatorController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/invite/{token}', [ClientMigrationController::class, 'invite'])
@@ -20,3 +22,11 @@ Route::prefix('migration/{id}')->where(['id' => '[0-9a-f-]{36}'])->group(functio
         ->whereIn('provider', array_keys(ClientMigrationController::PROVIDERS))
         ->name('migration.authorize');
 });
+
+Route::get('/embed/{token}', EmbeddedInvitationController::class)
+    ->where('token', '[a-f0-9]{64}')->name('invite.embed');
+
+Route::get('/operator', [OperatorController::class, 'index'])->name('operator.index');
+Route::post('/operator/invites', [OperatorController::class, 'create'])->name('operator.create');
+Route::post('/operator/requests/{id}/start', [OperatorController::class, 'start'])
+    ->whereUuid('id')->name('operator.start');

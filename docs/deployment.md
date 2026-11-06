@@ -12,7 +12,13 @@ Session files live inside the app container. Recreating it signs out testers, wh
 
 Use a client-restricted portal page with a per-client external link to the invitation. Open it as a top-level page, ideally in a new tab. Verify access as the assigned test client and as an unrelated client before sharing it. SuiteDash visibility and the invitation itself are separate access checks. While Serve is tailnet-only, each test browser must have access to that tailnet.
 
-This starter uses link-out and blocks iframe embedding. If status embedding is later needed, design a dedicated read-only view, explicitly allow the verified SuiteDash origin via CSP, and validate access under modern third-party cookie restrictions. Keep invitation and OAuth flows outside frames. Use a top-level navigation for both provider authorization and its callback. [SuiteDash iframe documentation](https://help.suitedash.com/article/641-blocks-iframe-block)
+On staging, the operator page creates a read-only iframe URL and a direct invitation URL. Add the iframe URL to a client-restricted SuiteDash iFrame Block. Only `https://portal.arcanetechct.com` may frame that endpoint. It does not depend on a third-party cookie. The embedded invitation opens the full Laravel flow in a new top-level tab, where Google authorization and its callback also stay outside frames. Keep the direct link available for browsers or portal settings that block the iframe. [SuiteDash iframe documentation](https://help.suitedash.com/article/641-blocks-iframe-block)
+
+## Staging operator access
+
+Set `MIGRATOR_OPERATOR_LOGIN` to the exact allowed Tailscale login and recreate the app. Visit `/operator` from that tailnet identity. The app trusts Tailscale Serve's verified identity header, so keep the backend bound to VM loopback and accessible only through Serve and trusted VM operators. Leave the variable empty if deploying behind another proxy until that deployment has its own operator authentication. [Tailscale Serve identity headers](https://tailscale.com/docs/features/tailscale-serve#identity-headers)
+
+The operator can create test invitations and explicitly start a consented request. The host timer picks up only those manually queued requests. Install the two units in `worker/systemd` under `/etc/systemd/system`, adjust the operator and checkout path if needed, then run `sudo systemctl enable --now arcane-imap-test.timer`. The worker stages the saved destination password from `~/.config/arcane-imap-worker/destination` (mode `0600`) and deletes each temporary copy. The web app has no Docker socket or destination password mount.
 
 ## Later VPS deployment
 

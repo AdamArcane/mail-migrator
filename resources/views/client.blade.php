@@ -1,13 +1,7 @@
-<!doctype html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Arcane Tech Mail Migrator</title>
-</head>
-<body>
-<main>
-    <h1>Arcane Tech Mail Migrator</h1>
+@extends('migration-layout')
+@section('title', 'Mail migration invitation')
+@section('content')
+    <h1>Mail migration invitation</h1>
     <p>Staging for disposable test mailboxes. An operator starts each test copy.</p>
     <p>Request <code>{{ $job->id }}</code></p>
 
@@ -43,6 +37,9 @@
     @elseif ($job->status === 'awaiting_start')
         <h2>Waiting for operator approval</h2>
         <p>{{ $providers[$job->mock_provider] }} test authorization recorded.</p>
+    @elseif ($job->status === 'test_requested')
+        <h2>Test copy queued by operator</h2>
+        <p>Refresh for updates.</p>
     @elseif ($job->status === 'test_running')
         <h2>Test copy running</h2>
         <p>The worker is checking the two test mailboxes and copying Arcane-IMAP-Test. Refresh for updates.</p>
@@ -56,6 +53,4 @@
         <h2>Queued in test mode</h2>
         <p>{{ $providers[$job->mock_provider] }} test authorization recorded. This request will not transfer mail.</p>
     @endif
-</main>
-</body>
-</html>
+@endsection

@@ -1,0 +1,11 @@
+[Unit]
+Description=Dispatch one manually requested Arcane IMAP test
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=deploy
+WorkingDirectory=/home/deploy/arcane-mail-migrator
+ExecStart=/bin/bash /home/deploy/arcane-mail-migrator/worker/dispatch-test
+TimeoutStartSec=15min

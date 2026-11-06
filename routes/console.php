@@ -4,7 +4,7 @@ use App\Http\GoogleConsentController;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
+use App\Support\TestInvitation;
 
 Artisan::command('migrator:invite {--google}', function (): int {
     $policy = config('migrator.start_policy');
@@ -23,20 +23,7 @@ Artisan::command('migrator:invite {--google}', function (): int {
         return 1;
     }
 
-    $token = bin2hex(random_bytes(32));
-    $id = (string) Str::uuid();
-    $now = now();
-
-    DB::table('migration_requests')->insert([
-        'id' => $id,
-        'invitation_hash' => hash('sha256', $token),
-        'expires_at' => $now->copy()->addDays(7),
-        'start_policy' => $policy,
-        'google_oauth' => $google,
-        'status' => 'awaiting_authorization',
-        'created_at' => $now,
-        'updated_at' => $now,
-    ]);
+    ['id' => $id, 'token' => $token] = TestInvitation::issue($policy, $google);
 
     $this->line('Request: '.$id);
     $this->line(rtrim(config('app.url'), '/').route('invite', ['token' => $token], false));
@@ -96,9 +83,9 @@ Artisan::command('migrator:imap-test {id} {action}', function (): int {
         ->where('start_policy', 'manual');
     $action = $this->argument('action');
 
-    if ($action === 'claim-google') {
+    if (in_array($action, ['claim-google', 'claim-queued-google'], true)) {
         $claim = $request->where('google_oauth', true)
-            ->where('status', 'awaiting_start')->where('expires_at', '>', $now)
+            ->where('status', $action === 'claim-google' ? 'awaiting_start' : 'test_requested')->where('expires_at', '>', $now)
             ->where('google_token_expires_at', '>', $now->copy()->addMinutes(5));
         $encrypted = $claim->value('google_token');
         if ($encrypted === null) {
@@ -142,3 +129,17 @@ Artisan::command('migrator:imap-test {id} {action}', function (): int {
 
     return 0;
 })->purpose('Record a manual test worker transition');
+
+Artisan::command('migrator:next-test', function (): void {
+    $cutoff = now()->addMinutes(5);
+    $queued = DB::table('migration_requests')->where('google_oauth', true)
+        ->where('start_policy', 'manual')->where('status', 'test_requested')
+        ->where('expires_at', '>', now());
+    (clone $queued)->where('google_token_expires_at', '<=', $cutoff)->update([
+        'status' => 'awaiting_start', 'google_token' => null, 'google_token_expires_at' => null, 'updated_at' => now(),
+    ]);
+    $id = $queued->where('google_token_expires_at', '>', $cutoff)->orderBy('queued_at')->value('id');
+    if ($id !== null) {
+        $this->line($id);
+    }
+})->purpose('Find the next explicitly requested manual Google test');
