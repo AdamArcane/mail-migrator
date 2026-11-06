@@ -1,0 +1,7 @@
+.git
+.env*
+vendor
+.phpunit.cache
+database/*.sqlite*
+storage/*
+bootstrap/cache/*

@@ -1,0 +1,86 @@
+<?php
+
+namespace App\Http;
+
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
+
+final class ClientMigrationController
+{
+    public const PROVIDERS = ['google' => 'Google', 'microsoft' => 'Microsoft'];
+
+    public function invite(Request $request, string $token): RedirectResponse
+    {
+        $job = DB::table('migration_requests')
+            ->where('invitation_hash', hash('sha256', $token))
+            ->where('expires_at', '>', now())
+            ->first();
+
+        abort_if($job === null, 404);
+
+        $request->session()->regenerate(true);
+        $request->session()->put('migration_id', $job->id);
+
+        return new RedirectResponse(route('migration.status', ['id' => $job->id], false), 303);
+    }
+
+    public function status(Request $request, string $id): Response
+    {
+        return response()->view('client', [
+            'job' => $this->authorizedJob($request, $id),
+            'providers' => self::PROVIDERS,
+            'provider' => null,
+        ]);
+    }
+
+    public function consent(Request $request, string $id, string $provider): Response
+    {
+        $job = $this->authorizedJob($request, $id);
+        abort_unless($job->status === 'awaiting_authorization', 409);
+
+        return response()->view('client', [
+            'job' => $job,
+            'providers' => self::PROVIDERS,
+            'provider' => $provider,
+        ]);
+    }
+
+    public function authorizeMock(Request $request, string $id, string $provider): RedirectResponse
+    {
+        $job = $this->authorizedJob($request, $id);
+        $now = now();
+        $automatic = $job->start_policy === 'automatic';
+
+        $updated = DB::table('migration_requests')
+            ->where('id', $id)
+            ->where('status', 'awaiting_authorization')
+            ->where('expires_at', '>', $now)
+            ->update([
+                'status' => $automatic ? 'queued' : 'awaiting_start',
+                'mock_provider' => $provider,
+                'authorized_at' => $now,
+                'queued_at' => $automatic ? $now : null,
+                'updated_at' => $now,
+            ]);
+
+        abort_unless($updated === 1, 409);
+
+        return new RedirectResponse(route('migration.status', ['id' => $id], false), 303);
+    }
+
+    private function authorizedJob(Request $request, string $id): object
+    {
+        abort_unless($request->session()->get('migration_id') === $id, 404);
+
+        $job = DB::table('migration_requests')
+            ->where('id', $id)
+            ->where('expires_at', '>', now())
+            ->first();
+
+        abort_if($job === null, 404);
+
+        return $job;
+    }
+}
