@@ -2,12 +2,13 @@
 
 namespace App\Support;
 
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 final class TestInvitation
 {
-    public static function issue(string $policy, bool $google): array
+    public static function issue(string $policy, bool $google, ?string $name = null): array
     {
         $token = bin2hex(random_bytes(32));
         $id = (string) Str::uuid();
@@ -16,6 +17,8 @@ final class TestInvitation
         DB::table('migration_requests')->insert([
             'id' => $id,
             'invitation_hash' => hash('sha256', $token),
+            'name' => $name,
+            'operator_invitation_token' => $name === null ? null : Crypt::encryptString($token),
             'expires_at' => $now->copy()->addDays(7),
             'start_policy' => $policy,
             'google_oauth' => $google,

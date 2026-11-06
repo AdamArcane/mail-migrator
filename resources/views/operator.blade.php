@@ -6,7 +6,12 @@
 @if ($enabled)
     <form method="post" action="{{ route('operator.create', absolute: false) }}">
         @csrf
-        <button>Create Google test invitation</button>
+        <label for="migration-name">Migration name</label>
+        <input id="migration-name" name="name" type="text" required maxlength="120" value="{{ old('name') }}" placeholder="e.g. Adam Test · Google test copy">
+        @error('name')
+            <p role="alert">{{ $message }}</p>
+        @enderror
+        <p><button>Create Google test invitation</button></p>
     </form>
 @else
     <p>Google OAuth and manual start must be configured to create invitations.</p>
@@ -23,7 +28,10 @@
             $fresh = $job->google_token_expires_at && \Illuminate\Support\Carbon::parse($job->google_token_expires_at)->gt(now()->addMinutes(5));
         @endphp
         <tr>
-            <td><code>{{ $job->id }}</code></td>
+            <td>
+                @if ($job->name)<strong>{{ $job->name }}</strong><br>@endif
+                <code>{{ $job->id }}</code>
+            </td>
             <td>{{ $active ? str_replace('_', ' ', $job->status) : 'expired or revoked' }}</td>
             <td>
                 @if ($job->test_rerun_copied !== null)
@@ -40,6 +48,9 @@
                 @endif
             </td>
             <td>
+                @if ($active && $job->has_operator_links)
+                    <div><a href="{{ route('operator.links', ['id' => $job->id], false) }}">View links</a></div>
+                @endif
                 @if ($enabled && $active && $job->status === 'awaiting_start' && $fresh)
                     <form method="post" action="{{ route('operator.start', ['id' => $job->id], false) }}">
                         @csrf

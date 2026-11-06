@@ -28,5 +28,7 @@ Route::get('/embed/{token}', EmbeddedInvitationController::class)
 
 Route::get('/operator', [OperatorController::class, 'index'])->name('operator.index');
 Route::post('/operator/invites', [OperatorController::class, 'create'])->name('operator.create');
+Route::get('/operator/requests/{id}/links', [OperatorController::class, 'links'])
+    ->whereUuid('id')->name('operator.links');
 Route::post('/operator/requests/{id}/start', [OperatorController::class, 'start'])
     ->whereUuid('id')->name('operator.start');

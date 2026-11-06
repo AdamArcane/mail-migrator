@@ -225,7 +225,19 @@ final class ClientMigrationTest extends TestCase
         $this->get('/operator', ['Tailscale-User-Login' => 'other@example.com'])->assertForbidden();
         $headers = ['Tailscale-User-Login' => 'operator@example.com'];
         $this->get('/operator', $headers)->assertOk()->assertSee('Create Google test invitation');
-        $this->post('/operator/invites', [], $headers)->assertOk()->assertSee('SuiteDash iframe URL');
+        $this->post('/operator/invites', [], $headers)->assertSessionHasErrors('name');
+        $created = $this->post('/operator/invites', ['name' => 'Adam Test copy'], $headers)->assertStatus(303);
+        $links = $created->headers->get('Location');
+        $this->get($links)->assertForbidden();
+        $linkPage = $this->get($links, $headers)->assertOk()->assertSee('Adam Test copy')->assertSee('Copy iframe URL');
+        preg_match('#https://localhost/embed/([a-f0-9]{64})#', $linkPage->getContent(), $match);
+        $this->assertCount(2, $match);
+        $this->get($links, $headers)->assertSee('/embed/'.$match[1])->assertSee('/invite/'.$match[1]);
+        $this->get('/operator', $headers)->assertSee('Adam Test copy')->assertSee('View links')->assertDontSee($match[1]);
+        $namedId = explode('/', $links)[3];
+        $this->assertDatabaseHas('migration_requests', ['id' => $namedId, 'invitation_hash' => hash('sha256', $match[1])]);
+        $this->artisan('migrator:revoke', ['id' => $namedId])->assertExitCode(0);
+        $this->get($links, $headers)->assertNotFound();
         $start = '/operator/requests/'.$job->id.'/start';
         $this->post($start, [], $headers)->assertConflict();
 

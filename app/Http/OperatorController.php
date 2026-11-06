@@ -6,36 +6,55 @@ use App\Support\TestInvitation;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 
 final class OperatorController
 {
+    private const POLICY = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
     public function index(Request $request): Response
     {
         $this->authorize($request);
 
         return response()->view('operator', [
             'jobs' => DB::table('migration_requests')->where('google_oauth', true)
-                ->latest('created_at')->limit(30)->get([
-                    'id', 'status', 'expires_at', 'google_token_expires_at',
+                ->latest('created_at')->limit(30)->select([
+                    'id', 'name', 'status', 'expires_at', 'google_token_expires_at',
                     'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied',
-                ]),
+                ])->selectRaw('operator_invitation_token IS NOT NULL AS has_operator_links')->get(),
             'enabled' => GoogleConsentController::enabled() && config('migrator.start_policy') === 'manual',
         ], headers: [
-            'Content-Security-Policy' => "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+            'Content-Security-Policy' => self::POLICY,
         ]);
     }
 
-    public function create(Request $request): Response
+    public function create(Request $request): RedirectResponse
     {
         $this->authorize($request);
         abort_unless(GoogleConsentController::enabled() && config('migrator.start_policy') === 'manual', 409);
-        $invite = TestInvitation::issue('manual', true);
+        $input = $request->validate(['name' => ['required', 'string', 'max:120']]);
+        $invite = TestInvitation::issue('manual', true, $input['name']);
+
+        return new RedirectResponse(route('operator.links', ['id' => $invite['id']], false), 303);
+    }
+
+    public function links(Request $request, string $id): Response
+    {
+        $this->authorize($request);
+        $job = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
+            ->where('expires_at', '>', now())->whereNotNull('operator_invitation_token')
+            ->first(['name', 'operator_invitation_token']);
+        abort_if($job === null, 404);
+        $token = Crypt::decryptString($job->operator_invitation_token);
         $origin = rtrim(config('app.url'), '/');
 
         return response()->view('operator-invite', [
-            'invite' => $origin.route('invite', ['token' => $invite['token']], false),
-            'embed' => $origin.route('invite.embed', ['token' => $invite['token']], false),
+            'name' => $job->name,
+            'invite' => $origin.route('invite', ['token' => $token], false),
+            'embed' => $origin.route('invite.embed', ['token' => $token], false),
+        ], headers: [
+            'Content-Security-Policy' => self::POLICY,
         ]);
     }
 

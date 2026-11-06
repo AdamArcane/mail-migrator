@@ -59,6 +59,7 @@ Artisan::command('migrator:revoke {id}', function (): int {
         ->where('expires_at', '>', $now)
         ->update([
             'expires_at' => $now,
+            'operator_invitation_token' => null,
             'google_state_hash' => null,
             'google_token' => null,
             'google_token_expires_at' => null,
