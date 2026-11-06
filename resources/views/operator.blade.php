@@ -12,10 +12,11 @@
     <p>Google OAuth and manual start must be configured to create invitations.</p>
 @endif
 <h2>Recent requests</h2>
+<p>Request status updates every five seconds while this tab is visible.</p>
 <div class="table-wrap">
 <table>
     <thead><tr><th>Request</th><th>Status</th><th>Test results</th><th>Action</th></tr></thead>
-    <tbody>
+    <tbody id="operator-requests">
     @forelse ($jobs as $job)
         @php
             $active = \Illuminate\Support\Carbon::parse($job->expires_at)->isFuture();
@@ -55,4 +56,5 @@
     </tbody>
 </table>
 </div>
+<script src="/operator-status.js" defer></script>
 @endsection

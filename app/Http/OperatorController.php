@@ -21,6 +21,8 @@ final class OperatorController
                     'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied',
                 ]),
             'enabled' => GoogleConsentController::enabled() && config('migrator.start_policy') === 'manual',
+        ], headers: [
+            'Content-Security-Policy' => "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         ]);
     }
 
