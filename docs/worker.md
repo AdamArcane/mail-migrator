@@ -18,3 +18,24 @@
 - Register separate test OAuth apps with exact HTTPS callback URLs. Implement one-use state bound to the session, provider, request and intended endpoint, PKCE with S256, and server-side code exchange. Verify the consented account against the expected test mailbox. Encrypt stored refresh tokens, scope access to the runner, and implement expiry, revocation and deletion. Test cross-request state substitution, replay, denial, expired tokens and revoked consent.
 - Google IMAP uses SASL XOAUTH2 with the full Gmail mail scope. Confirm applicable Google verification and security assessment requirements before enabling external users. [Google IMAP OAuth documentation](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol)
 - Microsoft delegated IMAP uses `https://outlook.office.com/IMAP.AccessAsUser.All`. Validate supported account types, tenant consent, mailbox IMAP settings and refresh behavior using dedicated test accounts. [Microsoft IMAP OAuth documentation](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth)
+
+## Manual staging operator workflow
+
+The staging runner supports one explicit test request at a time. Install `socat` on the VM, then build the pinned worker image and create the private temporary directory as the operator. Substitute the operator account if it differs from `deploy`.
+
+```sh
+sudo install -d -m 700 -o deploy -g deploy /run/arcane-imap-secrets
+sudo docker build -t arcane-imap-worker:2.326 worker
+```
+
+Create `worker/mailboxes.local` with permissions `0600`, owned by the operator. Use three lines in this order: the disposable Google login, the destination TLS IMAP hostname, and the disposable destination login. The runner uses port 993 for both servers, accepts public IPv4 endpoints, and only copies `Arcane-IMAP-Test`. Keep the local configuration and all credentials out of Git. The web image excludes the entire worker directory.
+
+Use the Desktop client and the SSH loopback tunnel to run `python3 worker/google-consent CLIENT_JSON SOURCE_EMAIL` on the VM. The uploaded JSON must be mode `0600` in a private `/run/arcane-imap-secrets/arcane-google-<uid>.*` directory. Forward local TCP 18765 to VM loopback TCP 18765 in the same SSH connection. Run `bash worker/enter-credentials` interactively as the operator to enter the disposable destination password. These commands print directories, never tokens or passwords. The temporary directory must be recreated after a VM reboot.
+
+Issue an invitation with `sudo docker compose exec -u www-data app php artisan migrator:invite` while the app is configured for manual mode. Open the invitation and finish simulated consent so the status says “Waiting for operator approval.” This client interaction is independent of the real test credentials entered on the VM. Then start the test from the checkout as the operator:
+
+```sh
+bash worker/run-test REQUEST_ID GOOGLE_DIR DESTINATION_DIR
+```
+
+Refresh the client status page during the run. The runner claims the request once, checks both logins, previews the single-folder operation, copies it and reruns the copy. A successful result requires zero messages transferred on the rerun and matching folder counts. It removes the supplied temporary credential files after success. The worker runs as a non-root process in a read-only container with networking disabled, reaching the two validated endpoints through private Unix-socket relays on the host. Laravel receives only status transitions through Artisan. Failed runs preserve the credentials for investigation until the operator removes them or the VM reboots. A host crash can leave a request marked running. Once the operator confirms no worker is active, use `migrator:imap-test REQUEST_ID failed` in the app container to close it.

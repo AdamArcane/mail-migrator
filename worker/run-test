@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ $# != 3 || ! "$1" =~ ^[0-9a-f-]{36}$ ]]; then
+    echo "Usage: bash worker/run-test REQUEST_ID GOOGLE_DIR DESTINATION_DIR" >&2
+    exit 2
+fi
+request_id=$1
+
+umask 077
+s=$2
+d=$3
+secret_root=/run/arcane-imap-secrets
+
+uid=$(id -u)
+gid=$(id -g)
+[[ "$s" =~ ^$secret_root/arcane-google-$uid\.[[:alnum:]]{8}$ ]]
+[[ "$d" =~ ^$secret_root/arcane-imap-$uid\.[[:alnum:]]{8}$ ]]
+[[ "$(stat -c '%u:%a' worker/mailboxes.local)" == "$uid:600" ]]
+mapfile -t mailboxes < worker/mailboxes.local
+[[ "${#mailboxes[@]}" == 3 ]]
+source_user=${mailboxes[0]}
+dest_host=${mailboxes[1]}
+dest_user=${mailboxes[2]}
+[[ "$source_user" =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]]
+[[ "$dest_user" =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]]
+[[ "$dest_host" =~ ^[[:alnum:]][[:alnum:].-]+[[:alnum:]]$ ]]
+exec 9>"$secret_root/worker.lock"
+flock -n 9 || { echo 'A test copy is already running.' >&2; exit 1; }
+
+for path in "$s" "$d"; do
+    [[ -d "$path" && ! -L "$path" && "$(stat -c '%u:%a' "$path")" == "$uid:700" ]]
+done
+for path in "$s/source.oauth-token" "$s/source.expires-at" "$d/destination"; do
+    [[ -s "$path" && -f "$path" && ! -L "$path" && "$(stat -c '%u:%a' "$path")" == "$uid:600" ]]
+done
+read -r expires < "$s/source.expires-at"
+[[ "$expires" =~ ^[0-9]+$ && "$expires" -gt $(($(date +%s) + 300)) ]]
+image=$(sudo -n docker image inspect --format '{{.Id}}' arcane-imap-worker:2.326)
+source_host=imap.gmail.com
+mapfile -t ips < <(python3 - "$source_host" "$dest_host" <<'PY'
+import ipaddress
+import socket
+import sys
+for host in sys.argv[1:]:
+    addresses = socket.getaddrinfo(host, 993, socket.AF_INET, socket.SOCK_STREAM)
+    address = ipaddress.ip_address(addresses[0][4][0])
+    if not address.is_global:
+        sys.exit("IMAP endpoint did not resolve to a public address.")
+    print(address)
+PY
+)
+test "${#ips[@]}" = 2
+run=$(mktemp -d /run/arcane-imap-secrets/relay.XXXXXXXX)
+name="arcane-imap-test-${run##*.}"
+pids=()
+claimed=false
+artisan() {
+    sudo -n docker compose exec -T -u www-data app php artisan migrator:imap-test "$request_id" "$1"
+}
+cleanup() {
+    sudo -n docker rm -f "$name" >/dev/null 2>&1 || true
+    for pid in "${pids[@]}"; do kill -- "-$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done
+    rm -rf -- "$run"
+    if [[ "$claimed" == true ]]; then
+        artisan failed </dev/null || true
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+for i in 0 1; do
+    setsid socat -T 45 "UNIX-LISTEN:$run/imap$i.sock,mode=0600,fork,max-children=6" "TCP4:${ips[$i]}:993,connect-timeout=10" </dev/null 9>&- >"$run/relay$i.log" 2>&1 &
+    pids+=("$!")
+done
+for ((i=0; i<40; i++)); do
+    [[ -S "$run/imap0.sock" && -S "$run/imap1.sock" ]] && break
+    sleep .1
+done
+[[ -S "$run/imap0.sock" && -S "$run/imap1.sock" ]]
+run_phase() {
+    local phase=$1
+    shift
+    local logfile="$run/$phase.log" rc=0
+    timeout 180 sudo -n docker run --rm --name "$name" --init --network none --read-only --cap-drop ALL \
+        --security-opt no-new-privileges --user "$uid:$gid" --pids-limit 48 \
+        --memory 384m --cpus 1 --log-driver none \
+        --add-host "$source_host:127.0.0.1" --add-host "$dest_host:127.0.0.1" \
+        --tmpfs "/var/tmp:rw,noexec,nosuid,nodev,uid=$uid,gid=$gid,mode=0700,size=64m" \
+        --mount "type=bind,src=$run/imap0.sock,dst=/relay0.sock,readonly" \
+        --mount "type=bind,src=$run/imap1.sock,dst=/relay1.sock,readonly" \
+        --mount "type=bind,src=$s/source.oauth-token,dst=/source-token,readonly" \
+        --mount "type=bind,src=$d/destination,dst=/destination-password,readonly" \
+        --entrypoint /bin/sh "$image" -ec '
+            socat TCP4-LISTEN:1993,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/relay0.sock &
+            socat TCP4-LISTEN:2993,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/relay1.sock &
+            sleep .3
+            exec imapsync "$@"
+        ' imapsync \
+        --host1 "$source_host" --port1 1993 --user1 "$source_user" \
+        --oauthaccesstoken1 /source-token --ssl1 \
+        --sslargs1 SSL_verify_mode=1 --sslargs1 SSL_verifycn_scheme=imap \
+        --sslargs1 "SSL_verifycn_name=$source_host" --sslargs1 "SSL_hostname=$source_host" \
+        --host2 "$dest_host" --port2 2993 --user2 "$dest_user" \
+        --passfile2 /destination-password --ssl2 \
+        --sslargs2 SSL_verify_mode=1 --sslargs2 SSL_verifycn_scheme=imap \
+        --sslargs2 "SSL_verifycn_name=$dest_host" --sslargs2 "SSL_hostname=$dest_host" \
+        --folder Arcane-IMAP-Test --noexpunge1 --noexpunge2 --noresyncflags \
+        --nolog --noreleasecheck --nosslcheck --exitwhenover 52428800 \
+        "$@" </dev/null >"$logfile" 2>&1 || rc=$?
+    printf '%s exit: %s\n' "$phase" "$rc"
+    if ((rc != 0)); then
+        grep -Eo 'EXIT_[A-Z0-9_]+|Unknown option: [a-zA-Z0-9-]+|certificate verify failed|Connection refused|unable to open \S+|AUTHENTICATIONFAILED' "$logfile" | sort -u || true
+        return "$rc"
+    fi
+    if [[ "$phase" != login ]]; then
+        grep -E '^(Folders synced +: [0-9]+/[0-9]+ synced|Messages (transferred|skipped|deleted on host[12]|found duplicate on host[12]|found in host[12] not in host[12]) +: [0-9]+|Final difference host2 - host1 +: [-0-9]+ messages)' "$logfile"
+        grep -Eq '^Folders synced +: 1/1 synced' "$logfile"
+    fi
+}
+artisan claim </dev/null
+claimed=true
+run_phase login --justlogin
+run_phase preview --dry
+grep -Eq '^Messages transferred +: 0[[:space:]]+\(could be [0-9]+ without --dry mode\)' "$run/preview.log"
+run_phase copy
+run_phase rerun
+grep -Eq '^Messages transferred +: 0[[:space:]]*$' "$run/rerun.log"
+grep -Eq '^Messages found in host1 not in host2 +: 0 messages' "$run/rerun.log"
+grep -Eq '^Final difference host2 - host1 +: 0 messages' "$run/rerun.log"
+artisan succeeded </dev/null
+claimed=false
+echo 'Rerun verified: no new copies and matching folder counts.'
+rm -f -- "$s/source.oauth-token" "$s/source.expires-at" "$d/destination"
+rmdir -- "$s" "$d"
+echo 'Temporary credential files removed.'

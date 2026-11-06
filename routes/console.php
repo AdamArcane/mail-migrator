@@ -70,3 +70,32 @@ Artisan::command('migrator:revoke {id}', function (): int {
 
     return 0;
 })->purpose('Revoke a test invitation and status access');
+
+Artisan::command('migrator:imap-test {id} {action}', function (): int {
+    $now = now();
+    $request = DB::table('migration_requests')
+        ->where('id', $this->argument('id'))
+        ->where('start_policy', 'manual');
+    $action = $this->argument('action');
+
+    if ($action === 'claim') {
+        $updated = $request->where('status', 'awaiting_start')
+            ->where('expires_at', '>', $now)
+            ->update(['status' => 'test_running', 'queued_at' => $now, 'updated_at' => $now]);
+    } elseif (in_array($action, ['succeeded', 'failed'], true)) {
+        $updated = $request->where('status', 'test_running')
+            ->update(['status' => 'test_'.$action, 'updated_at' => $now]);
+    } else {
+        $this->error('Expected claim, succeeded, or failed.');
+
+        return 1;
+    }
+
+    if ($updated !== 1) {
+        $this->error('The request is ineligible for this test worker transition.');
+
+        return 1;
+    }
+
+    return 0;
+})->purpose('Record a manual test worker transition');

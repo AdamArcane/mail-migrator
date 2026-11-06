@@ -8,7 +8,7 @@
 <body>
 <main>
     <h1>Arcane Tech Mail Migrator</h1>
-    <p>Test mode. Authorization is simulated and no mailbox data is accessed.</p>
+    <p>Staging for disposable test mailboxes. The buttons below simulate provider consent. A separate operator command can run an isolated test copy.</p>
     <p>Request <code>{{ $job->id }}</code></p>
 
     @if ($provider !== null)
@@ -28,6 +28,15 @@
     @elseif ($job->status === 'awaiting_start')
         <h2>Waiting for operator approval</h2>
         <p>{{ $providers[$job->mock_provider] }} test authorization recorded.</p>
+    @elseif ($job->status === 'test_running')
+        <h2>Test copy running</h2>
+        <p>The worker is checking the two test mailboxes and copying Arcane-IMAP-Test. Refresh for updates.</p>
+    @elseif ($job->status === 'test_succeeded')
+        <h2>Test copy complete</h2>
+        <p>The rerun verified that no duplicate messages were added.</p>
+    @elseif ($job->status === 'test_failed')
+        <h2>Test copy could not be verified</h2>
+        <p>The operator can review the worker result before starting another test.</p>
     @elseif ($job->status === 'queued')
         <h2>Queued in test mode</h2>
         <p>{{ $providers[$job->mock_provider] }} test authorization recorded. This request will not transfer mail.</p>

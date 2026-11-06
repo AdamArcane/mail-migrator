@@ -93,6 +93,42 @@ final class ClientMigrationTest extends TestCase
         $this->assertDatabaseCount('migration_requests', 0);
     }
 
+    public function test_manual_worker_claim_is_exclusive_and_status_is_visible(): void
+    {
+        $job = $this->invite('manual');
+        $status = '/migration/'.$job->id;
+        $transition = fn (string $action) => $this->artisan('migrator:imap-test', [
+            'id' => $job->id,
+            'action' => $action,
+        ]);
+
+        $transition('claim')->assertExitCode(1);
+        $this->get($job->link)->assertStatus(303);
+        $this->post($status.'/mock/google')->assertStatus(303);
+        $transition('claim')->assertExitCode(0);
+        $transition('claim')->assertExitCode(1);
+        $this->get($status)->assertOk()->assertSee('Test copy running');
+        $transition('succeeded')->assertExitCode(0);
+        $transition('failed')->assertExitCode(1);
+        $this->get($status)->assertOk()->assertSee('Test copy complete');
+    }
+
+    public function test_worker_refuses_automatic_requests_and_reports_failure(): void
+    {
+        $auto = $this->invite('automatic');
+        $this->get($auto->link)->assertStatus(303);
+        $this->post('/migration/'.$auto->id.'/mock/google')->assertStatus(303);
+        $this->artisan('migrator:imap-test', ['id' => $auto->id, 'action' => 'claim'])->assertExitCode(1);
+
+        $manual = $this->invite('manual');
+        $this->get($manual->link)->assertStatus(303);
+        $status = '/migration/'.$manual->id;
+        $this->post($status.'/mock/google')->assertStatus(303);
+        $this->artisan('migrator:imap-test', ['id' => $manual->id, 'action' => 'claim'])->assertExitCode(0);
+        $this->artisan('migrator:imap-test', ['id' => $manual->id, 'action' => 'failed'])->assertExitCode(0);
+        $this->get($status)->assertOk()->assertSee('Test copy could not be verified');
+    }
+
     private function invite(string $policy): object
     {
         config(['migrator.start_policy' => $policy]);

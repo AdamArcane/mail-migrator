@@ -7,3 +7,4 @@
 /database/*.sqlite*
 /storage/**
 !/storage/.gitignore
+/worker/mailboxes.local
