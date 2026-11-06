@@ -14,7 +14,7 @@
 <h2>Recent requests</h2>
 <div class="table-wrap">
 <table>
-    <thead><tr><th>Request</th><th>Status</th><th>Action</th></tr></thead>
+    <thead><tr><th>Request</th><th>Status</th><th>Test results</th><th>Action</th></tr></thead>
     <tbody>
     @forelse ($jobs as $job)
         @php
@@ -24,6 +24,20 @@
         <tr>
             <td><code>{{ $job->id }}</code></td>
             <td>{{ $active ? str_replace('_', ' ', $job->status) : 'expired or revoked' }}</td>
+            <td>
+                @if ($job->test_rerun_copied !== null)
+                    <div>{{ number_format($job->test_messages_copied) }} copied · {{ number_format($job->test_messages_skipped) }} skipped</div>
+                    @if ($job->status === 'test_succeeded')
+                        <div>Rerun added no duplicates (0 copied)</div>
+                    @else
+                        <div>Rerun copied {{ number_format($job->test_rerun_copied) }} · duplicate check failed</div>
+                    @endif
+                @elseif ($job->status === 'test_succeeded')
+                    Counts unavailable
+                @else
+                    —
+                @endif
+            </td>
             <td>
                 @if ($enabled && $active && $job->status === 'awaiting_start' && $fresh)
                     <form method="post" action="{{ route('operator.start', ['id' => $job->id], false) }}">
@@ -36,7 +50,7 @@
             </td>
         </tr>
     @empty
-        <tr><td colspan="3">No Google test requests yet.</td></tr>
+        <tr><td colspan="4">No Google test requests yet.</td></tr>
     @endforelse
     </tbody>
 </table>

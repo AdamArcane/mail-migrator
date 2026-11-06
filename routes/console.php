@@ -76,7 +76,7 @@ Artisan::command('migrator:revoke {id}', function (): int {
     return 0;
 })->purpose('Revoke a test invitation and status access');
 
-Artisan::command('migrator:imap-test {id} {action}', function (): int {
+Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--rerun-copied=}', function (): int {
     $now = now();
     $request = DB::table('migration_requests')
         ->where('id', $this->argument('id'))
@@ -113,8 +113,26 @@ Artisan::command('migrator:imap-test {id} {action}', function (): int {
             ->where('expires_at', '>', $now)
             ->update(['status' => 'test_running', 'queued_at' => $now, 'updated_at' => $now]);
     } elseif (in_array($action, ['succeeded', 'failed'], true)) {
-        $updated = $request->where('status', 'test_running')
-            ->update(['status' => 'test_'.$action, 'updated_at' => $now]);
+        $result = ['status' => 'test_'.$action, 'updated_at' => $now];
+        $counts = [$this->option('copied'), $this->option('skipped'), $this->option('rerun-copied')];
+        if ($counts !== [null, null, null]) {
+            if (($action === 'succeeded' && $counts[2] !== '0')
+                || ! preg_match('/^[0-9]{1,9}$/D', $counts[0] ?? '')
+                || ! preg_match('/^[0-9]{1,9}$/D', $counts[1] ?? '')
+                || ! preg_match('/^[0-9]{1,9}$/D', $counts[2] ?? '')) {
+                $this->error('A verified result requires nonnegative copy and skip counts and a zero-copy rerun.');
+
+                return 1;
+            }
+
+            $result += [
+                'test_messages_copied' => (int) $counts[0],
+                'test_messages_skipped' => (int) $counts[1],
+                'test_rerun_copied' => (int) $counts[2],
+            ];
+        }
+
+        $updated = $request->where('status', 'test_running')->update($result);
     } else {
         $this->error('Expected claim, claim-google, succeeded, or failed.');
 

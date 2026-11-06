@@ -243,6 +243,12 @@ final class ClientMigrationTest extends TestCase
         $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim-queued-google'])
             ->expectsOutput('fixture-token')->assertExitCode(0);
         $this->get($embed)->assertSee('Test copy running');
+
+        $result = ['id' => $job->id, 'action' => 'succeeded', '--copied' => '1', '--skipped' => '7'];
+        $this->artisan('migrator:imap-test', $result + ['--rerun-copied' => '1'])->assertExitCode(1);
+        $this->artisan('migrator:imap-test', $result + ['--rerun-copied' => '0'])->assertExitCode(0);
+        $this->get('/operator', $headers)->assertSee('1 copied · 7 skipped')
+            ->assertSee('Rerun added no duplicates (0 copied)');
     }
 
     private function configureGoogle(): void

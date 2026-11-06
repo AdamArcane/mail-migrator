@@ -67,7 +67,7 @@ name="arcane-imap-test-${run##*.}"
 pids=()
 claimed=false
 artisan() {
-    sudo -n docker compose exec -T -u www-data app php artisan migrator:imap-test "$request_id" "$1"
+    sudo -n docker compose exec -T -u www-data app php artisan migrator:imap-test "$request_id" "$@"
 }
 cleanup() {
     sudo -n docker rm -f "$name" >/dev/null 2>&1 || true
@@ -147,10 +147,20 @@ run_phase preview --dry
 grep -Eq '^Messages transferred +: 0[[:space:]]+\(could be [0-9]+ without --dry mode\)' "$run/preview.log"
 run_phase copy
 run_phase rerun
-grep -Eq '^Messages transferred +: 0[[:space:]]*$' "$run/rerun.log"
-grep -Eq '^Messages found in host1 not in host2 +: 0 messages' "$run/rerun.log"
-grep -Eq '^Final difference host2 - host1 +: 0 messages' "$run/rerun.log"
-artisan succeeded </dev/null
+copied=$(sed -nE 's/^Messages transferred +: ([0-9]+)[[:space:]]*$/\1/p' "$run/copy.log")
+skipped=$(sed -nE 's/^Messages skipped +: ([0-9]+)[[:space:]]*$/\1/p' "$run/copy.log")
+rerun_copied=$(sed -nE 's/^Messages transferred +: ([0-9]+)[[:space:]]*$/\1/p' "$run/rerun.log")
+[[ "$copied" =~ ^[0-9]{1,9}$ && "$skipped" =~ ^[0-9]{1,9}$ && "$rerun_copied" =~ ^[0-9]{1,9}$ ]]
+counts=(--copied="$copied" --skipped="$skipped" --rerun-copied="$rerun_copied")
+if [[ "$rerun_copied" != 0 ]] \
+    || ! grep -Eq '^Messages found in host1 not in host2 +: 0 messages' "$run/rerun.log" \
+    || ! grep -Eq '^Final difference host2 - host1 +: 0 messages' "$run/rerun.log"; then
+    artisan failed "${counts[@]}" </dev/null
+    claimed=false
+    echo 'Rerun did not verify a duplicate-free copy.' >&2
+    exit 1
+fi
+artisan succeeded "${counts[@]}" </dev/null
 claimed=false
 echo 'Rerun verified: no new copies and matching folder counts.'
 if [[ -n "$s" ]]; then

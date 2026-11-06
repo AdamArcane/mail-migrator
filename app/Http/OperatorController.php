@@ -18,6 +18,7 @@ final class OperatorController
             'jobs' => DB::table('migration_requests')->where('google_oauth', true)
                 ->latest('created_at')->limit(30)->get([
                     'id', 'status', 'expires_at', 'google_token_expires_at',
+                    'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied',
                 ]),
             'enabled' => GoogleConsentController::enabled() && config('migrator.start_policy') === 'manual',
         ]);
