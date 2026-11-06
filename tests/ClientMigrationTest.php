@@ -169,7 +169,7 @@ final class ClientMigrationTest extends TestCase
         $this->get($status)->assertSee('Google mailbox connected')->assertSee('Waiting for operator approval')
             ->assertDontSee('Authorize the Google test mailbox');
         $this->get('/embed/'.basename($job->link))->assertSee('Google mailbox connected')
-            ->assertDontSee('Open invitation in a new tab');
+            ->assertDontSee('Connect Google');
         $this->travel(56)->minutes();
         $this->get($status)->assertSee('Reconnect your Google mailbox')->assertDontSee('Google mailbox connected');
         $this->travelBack();
@@ -217,7 +217,7 @@ final class ClientMigrationTest extends TestCase
         config(['migrator.operator_login' => 'operator@example.com']);
         $job = $this->invite('manual', true);
         $embed = '/embed/'.basename($job->link);
-        $this->get($embed)->assertOk()->assertSee('Connect your Google mailbox')
+        $this->get($embed)->assertOk()->assertSee('Google authorization needed')
             ->assertSee('target="_blank"', false)
             ->assertHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https://portal.arcanetechct.com");
         $this->post($embed)->assertMethodNotAllowed();
@@ -238,11 +238,11 @@ final class ClientMigrationTest extends TestCase
         $this->post($start)->assertForbidden();
         $this->post($start, [], $headers)->assertStatus(303);
         $this->post($start, [], $headers)->assertConflict();
-        $this->get($embed)->assertSee('Test copy queued by operator');
+        $this->get($embed)->assertSee('Queued');
         $this->artisan('migrator:next-test')->expectsOutput($job->id)->assertExitCode(0);
         $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim-queued-google'])
             ->expectsOutput('fixture-token')->assertExitCode(0);
-        $this->get($embed)->assertSee('Test copy running');
+        $this->get($embed)->assertSee('Copy in progress');
 
         $result = ['id' => $job->id, 'action' => 'succeeded', '--copied' => '1', '--skipped' => '7'];
         $this->artisan('migrator:imap-test', $result + ['--rerun-copied' => '1'])->assertExitCode(1);

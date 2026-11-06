@@ -22,6 +22,23 @@ td, th { padding: 10px; border-bottom: 1px solid #e2ded7; }
 .notice-success { color: #144832; background: #eaf7ef; border-color: #a9d8ba; }
 .notice-action { color: #643e09; background: #fff5dd; border-color: #e5c987; }
 :root:has(body.embedded) { background: transparent; }
-body.embedded { padding: 0; }
-.embedded main { max-width: none; padding: 12px 16px; background: transparent; border: 0; border-radius: 0; }
-.embedded .notice { background: transparent; border-width: 0 0 0 4px; border-radius: 0; padding: 2px 0 2px 14px; }
+body.embedded { padding: 0; color: #40201f; font-size: .9375rem; }
+.embedded main { max-width: none; padding: 0; background: transparent; border: 0; border-radius: 0; }
+.migration-panel { display: flex; align-items: flex-start; gap: 14px; padding: 15px; border: 1px solid #e6d9d7; border-radius: 12px; }
+.migration-icon { flex: 0 0 40px; height: 40px; display: grid; place-items: center; border: 1px solid #eddddd; border-radius: 10px; background: #f4ecec; color: #6d2530; }
+.migration-summary { flex: 1; min-width: 0; }
+.migration-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.migration-heading h1 { margin: 0; font-size: 1.125rem; line-height: 1.4; }
+.migration-summary p { margin: 4px 0 0; color: #586271; }
+.migration-status { border-radius: 99px; padding: 2px 8px; font-size: .75rem; font-weight: 700; }
+.migration-status--action { background: #fff1db; color: #6a400c; }
+.migration-status--success { background: #e9f4ed; color: #1e5438; }
+.migration-status--progress { background: #eaf0f6; color: #2a4a65; }
+.migration-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.migration-actions .button { padding: 7px 11px; font-weight: 650; }
+.migration-actions > a:not(.button) { font-size: .8125rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 580px) {
+    .migration-panel { display: grid; grid-template-columns: 40px minmax(0, 1fr); padding: 12px; gap: 10px; }
+    .migration-actions { grid-column: 2; }
+}

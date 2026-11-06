@@ -1,18 +1,48 @@
 @extends('migration-layout')
 @section('title', 'Mail migration')
 @section('body-class', 'embedded')
+@section('brand', '')
 @section('content')
-<h1>Mail migration</h1>
-@if (in_array($job->status, ['awaiting_authorization', 'awaiting_start'], true))
-    @include('google-authorization-status')
-@else
-<h2>{{ match ($job->status) {
-    'test_requested' => 'Test copy queued by operator',
-    'test_running' => 'Test copy running',
-    'test_succeeded' => 'Test copy complete',
-    'test_failed' => 'Test copy could not be verified',
-    default => 'Test request received',
-} }}</h2>
-<a class="button" href="{{ $invite }}" target="_blank" rel="noopener noreferrer">Open invitation in a new tab</a>
-@endif
+@php
+    $freshConsent = $job->google_token_expires_at
+        && \Illuminate\Support\Carbon::parse($job->google_token_expires_at)->gt(now()->addMinutes(5));
+    $state = $job->status === 'awaiting_start' && ! $freshConsent ? 'reconnect' : $job->status;
+
+    [$label, $detail, $tone] = match ($state) {
+        'awaiting_authorization' => ['Google authorization needed', 'Connect your Google mailbox to get started.', 'action'],
+        'reconnect' => ['Reconnect Google', 'Your Google authorization needs to be renewed before the copy can start.', 'action'],
+        'awaiting_start' => ['Waiting for operator approval', 'Google mailbox connected. Arcane Tech will start the test copy.', 'success'],
+        'test_requested' => ['Queued', 'Arcane Tech approved the request. The test copy will start shortly.', 'progress'],
+        'test_running' => ['Copy in progress', 'The test copy is running.', 'progress'],
+        'test_succeeded' => ['Test copy complete', 'The verification rerun added no duplicates.', 'success'],
+        'test_failed' => ['Needs review', 'Arcane Tech will review the test copy result.', 'action'],
+        default => ['Request received', 'Arcane Tech will review the request.', 'progress'],
+    };
+@endphp
+<section class="migration-panel" aria-labelledby="migration-title">
+    <span class="migration-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="5" width="18" height="14" rx="2" />
+            <path d="m4 7 8 6 8-6" />
+        </svg>
+    </span>
+    <div class="migration-summary">
+        <div class="migration-heading">
+            <h1 id="migration-title">Mail migration</h1>
+            <span class="migration-status migration-status--{{ $tone }}">{{ $label }}</span>
+        </div>
+        <p>{{ $detail }}</p>
+    </div>
+    @if (in_array($state, ['awaiting_authorization', 'reconnect', 'awaiting_start', 'test_requested', 'test_running'], true))
+        <div class="migration-actions">
+            @if (in_array($state, ['awaiting_authorization', 'reconnect'], true))
+                <a class="button" href="{{ $invite }}" target="_blank" rel="noopener noreferrer">
+                    {{ $state === 'reconnect' ? 'Reconnect Google' : 'Connect Google' }}
+                    <span aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span>
+                </a>
+            @endif
+            <a href="{{ $refresh }}">Refresh status</a>
+        </div>
+    @endif
+</section>
 @endsection
