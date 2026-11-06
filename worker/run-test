@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ $# != 3 || ! "$1" =~ ^[0-9a-f-]{36}$ ]]; then
-    echo "Usage: bash worker/run-test REQUEST_ID GOOGLE_DIR DESTINATION_DIR" >&2
+if [[ ($# != 2 && $# != 3) || ! "$1" =~ ^[0-9a-f-]{36}$ ]]; then
+    echo "Usage: bash worker/run-test REQUEST_ID [GOOGLE_DIR] DESTINATION_DIR" >&2
     exit 2
 fi
 request_id=$1
 
 umask 077
-s=$2
-d=$3
+s=
+d=$2
+if [[ $# == 3 ]]; then
+    s=$2
+    d=$3
+fi
 secret_root=/run/arcane-imap-secrets
 
 uid=$(id -u)
 gid=$(id -g)
-[[ "$s" =~ ^$secret_root/arcane-google-$uid\.[[:alnum:]]{8}$ ]]
 [[ "$d" =~ ^$secret_root/arcane-imap-$uid\.[[:alnum:]]{8}$ ]]
 [[ "$(stat -c '%u:%a' worker/mailboxes.local)" == "$uid:600" ]]
 mapfile -t mailboxes < worker/mailboxes.local
@@ -28,14 +31,22 @@ dest_user=${mailboxes[2]}
 exec 9>"$secret_root/worker.lock"
 flock -n 9 || { echo 'A test copy is already running.' >&2; exit 1; }
 
-for path in "$s" "$d"; do
-    [[ -d "$path" && ! -L "$path" && "$(stat -c '%u:%a' "$path")" == "$uid:700" ]]
-done
-for path in "$s/source.oauth-token" "$s/source.expires-at" "$d/destination"; do
-    [[ -s "$path" && -f "$path" && ! -L "$path" && "$(stat -c '%u:%a' "$path")" == "$uid:600" ]]
-done
-read -r expires < "$s/source.expires-at"
-[[ "$expires" =~ ^[0-9]+$ && "$expires" -gt $(($(date +%s) + 300)) ]]
+private_file() {
+    [[ -s "$1" && -f "$1" && ! -L "$1" && "$(stat -c '%u:%a' "$1")" == "$uid:600" ]]
+}
+private_dir() {
+    [[ -d "$1" && ! -L "$1" && "$(stat -c '%u:%a' "$1")" == "$uid:700" ]]
+}
+private_dir "$d"
+private_file "$d/destination"
+if [[ -n "$s" ]]; then
+    [[ "$s" =~ ^$secret_root/arcane-google-$uid\.[[:alnum:]]{8}$ ]]
+    private_dir "$s"
+    private_file "$s/source.oauth-token"
+    private_file "$s/source.expires-at"
+    read -r expires < "$s/source.expires-at"
+    [[ "$expires" =~ ^[0-9]+$ && "$expires" -gt $(($(date +%s) + 300)) ]]
+fi
 image=$(sudo -n docker image inspect --format '{{.Id}}' arcane-imap-worker:2.326)
 source_host=imap.gmail.com
 mapfile -t ips < <(python3 - "$source_host" "$dest_host" <<'PY'
@@ -89,7 +100,7 @@ run_phase() {
         --tmpfs "/var/tmp:rw,noexec,nosuid,nodev,uid=$uid,gid=$gid,mode=0700,size=64m" \
         --mount "type=bind,src=$run/imap0.sock,dst=/relay0.sock,readonly" \
         --mount "type=bind,src=$run/imap1.sock,dst=/relay1.sock,readonly" \
-        --mount "type=bind,src=$s/source.oauth-token,dst=/source-token,readonly" \
+        --mount "type=bind,src=$source_token,dst=/source-token,readonly" \
         --mount "type=bind,src=$d/destination,dst=/destination-password,readonly" \
         --entrypoint /bin/sh "$image" -ec '
             socat TCP4-LISTEN:1993,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/relay0.sock &
@@ -118,8 +129,19 @@ run_phase() {
         grep -Eq '^Folders synced +: 1/1 synced' "$logfile"
     fi
 }
-artisan claim </dev/null
-claimed=true
+if [[ -n "$s" ]]; then
+    artisan claim </dev/null
+    claimed=true
+    source_token="$s/source.oauth-token"
+else
+    source_token="$run/source-token"
+    if ! artisan claim-google </dev/null >"$source_token"; then
+        echo 'Could not start the Google test. Confirm browser consent is fresh and the request is awaiting operator approval.' >&2
+        exit 1
+    fi
+    claimed=true
+    private_file "$source_token"
+fi
 run_phase login --justlogin
 run_phase preview --dry
 grep -Eq '^Messages transferred +: 0[[:space:]]+\(could be [0-9]+ without --dry mode\)' "$run/preview.log"
@@ -131,6 +153,10 @@ grep -Eq '^Final difference host2 - host1 +: 0 messages' "$run/rerun.log"
 artisan succeeded </dev/null
 claimed=false
 echo 'Rerun verified: no new copies and matching folder counts.'
-rm -f -- "$s/source.oauth-token" "$s/source.expires-at" "$d/destination"
-rmdir -- "$s" "$d"
+if [[ -n "$s" ]]; then
+    rm -f -- "$s/source.oauth-token" "$s/source.expires-at"
+    rmdir -- "$s"
+fi
+rm -f -- "$d/destination"
+rmdir -- "$d"
 echo 'Temporary credential files removed.'

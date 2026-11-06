@@ -4,7 +4,9 @@ namespace Tests;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\TestCase;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 
 final class ClientMigrationTest extends TestCase
 {
@@ -129,11 +131,95 @@ final class ClientMigrationTest extends TestCase
         $this->get($status)->assertOk()->assertSee('Test copy could not be verified');
     }
 
-    private function invite(string $policy): object
+    public function test_google_browser_consent_requires_manual_claim_and_consumes_token_once(): void
+    {
+        $this->configureGoogle();
+        $job = $this->invite('manual', true);
+        $status = '/migration/'.$job->id;
+
+        $this->post($status.'/google')->assertNotFound();
+        $this->get($job->link)->assertStatus(303);
+        $this->get($status)->assertSee('Waiting for Google authorization')->assertDontSee('Simulate Google');
+        $this->post($status.'/mock/google')->assertConflict();
+        $response = $this->post($status.'/google')->assertStatus(303);
+        parse_str(parse_url($response->headers->get('Location'), PHP_URL_QUERY), $params);
+        $this->assertSame('S256', $params['code_challenge_method']);
+        $this->assertSame('https://localhost/oauth/google/callback', $params['redirect_uri']);
+        $this->assertSame('online', $params['access_type']);
+
+        Http::fake([
+            'oauth2.googleapis.com/token' => Http::response([
+                'access_token' => 'fixture-token',
+                'expires_in' => 3600,
+                'scope' => 'openid https://mail.google.com/',
+            ]),
+            'openidconnect.googleapis.com/v1/userinfo' => Http::response([
+                'email' => 'test@example.com',
+                'email_verified' => true,
+            ]),
+        ]);
+        $this->get('/oauth/google/callback?state=wrong&code=fixture')->assertNotFound();
+        Http::assertNothingSent();
+        $callback = '/oauth/google/callback?state='.$params['state'].'&code=fixture';
+        $this->get($callback)->assertStatus(303)->assertHeader('Location', $status);
+        $this->get($callback)->assertNotFound();
+        Http::assertSentCount(2);
+        Http::assertSent(fn ($request) => $request->url() === 'https://oauth2.googleapis.com/token'
+            && rtrim(strtr(base64_encode(hash('sha256', $request['code_verifier'], true)), '+/', '-_'), '=') === $params['code_challenge']);
+        $this->get($status)->assertSee('Waiting for operator approval');
+        $encrypted = DB::table('migration_requests')->where('id', $job->id)->value('google_token');
+        $this->assertNotSame('fixture-token', $encrypted);
+        $this->assertSame('fixture-token', Crypt::decryptString($encrypted));
+
+        $this->artisan('migrator:start', ['id' => $job->id])->assertExitCode(1);
+        $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim'])->assertExitCode(1);
+        $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim-google'])
+            ->expectsOutput('fixture-token')->assertExitCode(0);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'test_running', 'google_token' => null]);
+        $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim-google'])->assertExitCode(1);
+    }
+
+    public function test_google_browser_consent_rejects_a_different_google_account(): void
+    {
+        $this->configureGoogle();
+        config(['migrator.start_policy' => 'automatic']);
+        $this->artisan('migrator:invite', ['--google' => true])->assertExitCode(1);
+        $job = $this->invite('manual', true);
+        $status = '/migration/'.$job->id;
+        $this->get($job->link)->assertStatus(303);
+        $response = $this->post($status.'/google')->assertStatus(303);
+        parse_str(parse_url($response->headers->get('Location'), PHP_URL_QUERY), $params);
+
+        Http::fake([
+            'oauth2.googleapis.com/token' => Http::response([
+                'access_token' => 'fixture-token', 'expires_in' => 3600, 'scope' => 'https://mail.google.com/',
+            ]),
+            'openidconnect.googleapis.com/v1/userinfo' => Http::response([
+                'email' => 'different@example.com', 'email_verified' => true,
+            ]),
+        ]);
+        $this->get('/oauth/google/callback?state='.$params['state'].'&code=fixture')->assertStatus(303);
+        $this->get($status)->assertSee('Google authorization failed');
+        $this->assertDatabaseHas('migration_requests', [
+            'id' => $job->id, 'status' => 'awaiting_authorization', 'google_token' => null,
+        ]);
+    }
+
+    private function configureGoogle(): void
+    {
+        config([
+            'app.url' => 'https://localhost',
+            'google-oauth.client_id' => 'fixture.apps.googleusercontent.com',
+            'google-oauth.client_secret' => 'fixture-secret',
+            'google-oauth.test_email' => 'test@example.com',
+        ]);
+    }
+
+    private function invite(string $policy, bool $google = false): object
     {
         config(['migrator.start_policy' => $policy]);
         $this->withoutMockingConsoleOutput();
-        $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('migrator:invite'));
+        $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('migrator:invite', ['--google' => $google]));
         $output = trim(\Illuminate\Support\Facades\Artisan::output());
         [$idLine, $url] = explode("\n", $output);
         $id = substr($idLine, strlen('Request: '));

@@ -38,7 +38,7 @@ final class ClientMigrationController
     public function consent(Request $request, string $id, string $provider): Response
     {
         $job = $this->authorizedJob($request, $id);
-        abort_unless($job->status === 'awaiting_authorization', 409);
+        abort_unless($job->status === 'awaiting_authorization' && ! $job->google_oauth, 409);
 
         return response()->view('client', [
             'job' => $job,
@@ -56,6 +56,7 @@ final class ClientMigrationController
         $updated = DB::table('migration_requests')
             ->where('id', $id)
             ->where('status', 'awaiting_authorization')
+            ->where('google_oauth', false)
             ->where('expires_at', '>', $now)
             ->update([
                 'status' => $automatic ? 'queued' : 'awaiting_start',

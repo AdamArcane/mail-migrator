@@ -1,14 +1,24 @@
 <?php
 
+use App\Http\GoogleConsentController;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
-Artisan::command('migrator:invite', function (): int {
+Artisan::command('migrator:invite {--google}', function (): int {
     $policy = config('migrator.start_policy');
 
     if (! in_array($policy, ['manual', 'automatic'], true)) {
         $this->error('MIGRATOR_START_POLICY must be manual or automatic.');
+
+        return 1;
+    }
+
+    $google = $this->option('google');
+
+    if ($google && ($policy !== 'manual' || ! GoogleConsentController::enabled())) {
+        $this->error('Google test invitations require configured Google OAuth and manual start.');
 
         return 1;
     }
@@ -22,6 +32,7 @@ Artisan::command('migrator:invite', function (): int {
         'invitation_hash' => hash('sha256', $token),
         'expires_at' => $now->copy()->addDays(7),
         'start_policy' => $policy,
+        'google_oauth' => $google,
         'status' => 'awaiting_authorization',
         'created_at' => $now,
         'updated_at' => $now,
@@ -38,6 +49,7 @@ Artisan::command('migrator:start {id}', function (): int {
     $updated = DB::table('migration_requests')
         ->where('id', $this->argument('id'))
         ->where('start_policy', 'manual')
+        ->where('google_oauth', false)
         ->where('status', 'awaiting_start')
         ->where('expires_at', '>', $now)
         ->update(['status' => 'queued', 'queued_at' => $now, 'updated_at' => $now]);
@@ -58,7 +70,13 @@ Artisan::command('migrator:revoke {id}', function (): int {
     $updated = DB::table('migration_requests')
         ->where('id', $this->argument('id'))
         ->where('expires_at', '>', $now)
-        ->update(['expires_at' => $now, 'updated_at' => $now]);
+        ->update([
+            'expires_at' => $now,
+            'google_state_hash' => null,
+            'google_token' => null,
+            'google_token_expires_at' => null,
+            'updated_at' => $now,
+        ]);
 
     if ($updated !== 1) {
         $this->error('No active invitation matches that request.');
@@ -78,15 +96,40 @@ Artisan::command('migrator:imap-test {id} {action}', function (): int {
         ->where('start_policy', 'manual');
     $action = $this->argument('action');
 
-    if ($action === 'claim') {
-        $updated = $request->where('status', 'awaiting_start')
+    if ($action === 'claim-google') {
+        $claim = $request->where('google_oauth', true)
+            ->where('status', 'awaiting_start')->where('expires_at', '>', $now)
+            ->where('google_token_expires_at', '>', $now->copy()->addMinutes(5));
+        $encrypted = $claim->value('google_token');
+        if ($encrypted === null) {
+            $this->error('An eligible Google test request needs fresh browser consent.');
+
+            return 1;
+        }
+
+        $token = Crypt::decryptString($encrypted);
+        $updated = $claim->where('google_token', $encrypted)->update([
+            'status' => 'test_running',
+            'queued_at' => $now,
+            'updated_at' => $now,
+            'google_state_hash' => null,
+            'google_token' => null,
+            'google_token_expires_at' => null,
+        ]);
+        if ($updated === 1) {
+            $this->line($token);
+
+            return 0;
+        }
+    } elseif ($action === 'claim') {
+        $updated = $request->where('google_oauth', false)->where('status', 'awaiting_start')
             ->where('expires_at', '>', $now)
             ->update(['status' => 'test_running', 'queued_at' => $now, 'updated_at' => $now]);
     } elseif (in_array($action, ['succeeded', 'failed'], true)) {
         $updated = $request->where('status', 'test_running')
             ->update(['status' => 'test_'.$action, 'updated_at' => $now]);
     } else {
-        $this->error('Expected claim, succeeded, or failed.');
+        $this->error('Expected claim, claim-google, succeeded, or failed.');
 
         return 1;
     }
