@@ -35,9 +35,9 @@
     </div>
     @if (in_array($state, ['awaiting_authorization', 'reconnect', 'awaiting_start', 'test_requested', 'test_running'], true))
         <div class="migration-actions">
-            @if (in_array($state, ['awaiting_authorization', 'reconnect'], true))
+            @if (in_array($state, ['awaiting_authorization', 'reconnect', 'awaiting_start', 'test_requested'], true))
                 <a class="button" href="{{ $invite }}" target="_blank" rel="noopener noreferrer">
-                    {{ $state === 'reconnect' ? 'Reconnect Google' : 'Connect Google' }}
+                    {{ $state === 'awaiting_authorization' ? 'Connect Google' : 'Reconnect Google' }}
                     <span aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span>
                 </a>
             @endif

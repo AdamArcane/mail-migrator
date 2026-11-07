@@ -9,6 +9,7 @@ use App\Support\TestFailure;
 use App\Support\TestInvitation;
 use App\Support\TestJobScope;
 use App\Support\EmailAlerts;
+use App\Support\SourceMailbox;
 
 Artisan::command('migrator:notifications {--operations}', function (EmailAlerts $alerts): int {
     $operations = [];
@@ -33,7 +34,7 @@ Artisan::command('migrator:notifications {--operations}', function (EmailAlerts 
     return 0;
 })->purpose('Check migration and operational failures and deliver configured email alerts');
 
-Artisan::command('migrator:invite {--google}', function (): int {
+Artisan::command('migrator:invite {--google} {--source=}', function (): int {
     $policy = config('migrator.start_policy');
 
     if (! in_array($policy, ['manual', 'automatic'], true)) {
@@ -43,6 +44,10 @@ Artisan::command('migrator:invite {--google}', function (): int {
     }
 
     $google = $this->option('google');
+    if ($this->option('source') !== null) {
+        $this->error('The recipient selects the source mailbox during authorization; omit --source.');
+        return 1;
+    }
 
     if ($google && ($policy !== 'manual' || ! GoogleConsentController::enabled())) {
         $this->error('Google test invitations require configured Google OAuth and manual start.');
@@ -136,20 +141,28 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                 // The direct runner is reserved for legacy CLI invitations.
                 $claim->whereNull('operator_invitation_token')->whereNull('test_job_scope');
             }
-            $job = $claim->first(['google_token', 'test_job_scope', 'destination_password']);
+            $job = $claim->first(['google_token', 'test_job_scope', 'destination_password', 'expected_source_email', 'google_authorized_email']);
             $encrypted = $job->google_token ?? null;
             if ($encrypted === null) {
                 $this->error('An eligible Google test request needs fresh browser consent.');
 
                 return 1;
             }
+            if (! SourceMailbox::valid($job->expected_source_email)
+                || ! SourceMailbox::matches($job->expected_source_email, $job->google_authorized_email)) {
+                $this->error('The mailbox connection changed and needs fresh operator approval.');
+                return 1;
+            }
+            $claim->where('expected_source_email', $job->expected_source_email)
+                ->where('google_authorized_email', $job->google_authorized_email);
 
             $password = null;
             if ($action === 'claim-queued-google') {
                 $scope = TestJobScope::decode($job->test_job_scope);
                 $expected = hash('sha256', json_encode($scope, JSON_THROW_ON_ERROR));
                 if (! hash_equals($expected, (string) $this->option('scope-hash'))
-                    || ($scope !== null && ! TestJobScope::approved($scope))) {
+                    || ($scope !== null && (! TestJobScope::approved($scope)
+                        || ! SourceMailbox::matches($job->expected_source_email, $scope['source'] ?? null)))) {
                     $this->error('The queued test scope changed or is no longer approved.');
 
                     return 1;
@@ -263,7 +276,9 @@ Artisan::command('migrator:next-test', function (): void {
     $queued = DB::table('migration_requests')->where('google_oauth', true)
         ->where('start_policy', 'manual')->where('status', 'test_requested');
     (clone $queued)->where(fn ($expired) => $expired->where('google_token_expires_at', '<=', $cutoff)
-        ->orWhereNull('google_token_expires_at')->orWhere('expires_at', '<=', $now))->update([
+        ->orWhereNull('google_token_expires_at')->orWhere('expires_at', '<=', $now)
+        ->orWhereNull('expected_source_email')->orWhereNull('google_authorized_email')
+        ->orWhereColumn('expected_source_email', '!=', 'google_authorized_email'))->update([
         'status' => 'awaiting_start', 'google_token' => null, 'google_token_expires_at' => null,
         'destination_password' => null, 'updated_at' => $now,
     ]);
@@ -278,7 +293,7 @@ Artisan::command('migrator:test-scope {id}', function (): int {
     $job = DB::table('migration_requests')->where('id', $this->argument('id'))
         ->where('start_policy', 'manual')
         ->whereIn('status', ['awaiting_start', 'test_requested'])->where('expires_at', '>', now())
-        ->first(['test_job_scope']);
+        ->first(['test_job_scope', 'expected_source_email', 'google_oauth']);
     if ($job === null) {
         $this->error('No eligible manual test request.');
 
@@ -286,7 +301,9 @@ Artisan::command('migrator:test-scope {id}', function (): int {
     }
 
     $scope = TestJobScope::decode($job->test_job_scope);
-    if ($scope !== null && ! TestJobScope::approved($scope)) {
+    if (($job->google_oauth && ! SourceMailbox::valid($job->expected_source_email))
+        || ($scope !== null && (! TestJobScope::approved($scope)
+            || ! SourceMailbox::matches($job->expected_source_email, $scope['source'] ?? null)))) {
         $this->error('The configured mailbox or folder is no longer approved.');
 
         return 1;
@@ -296,3 +313,15 @@ Artisan::command('migrator:test-scope {id}', function (): int {
 
     return 0;
 })->purpose('Read the immutable scope of an eligible Google test request');
+
+Artisan::command('migrator:test-source {id}', function (): int {
+    $job = DB::table('migration_requests')->where('id', $this->argument('id'))
+        ->where('start_policy', 'manual')->whereIn('status', ['awaiting_start', 'test_requested'])
+        ->where('expires_at', '>', now())->first(['expected_source_email', 'google_oauth']);
+    if ($job === null || ($job->google_oauth && ! SourceMailbox::valid($job->expected_source_email))) {
+        $this->error('No eligible source mailbox for this request.');
+        return 1;
+    }
+    $this->line($job->google_oauth ? $job->expected_source_email : 'null');
+    return 0;
+})->purpose('Read the verified source mailbox for the legacy direct runner');

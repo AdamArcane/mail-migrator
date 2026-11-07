@@ -38,6 +38,9 @@ if [[ "$scope" != null ]]; then
     dest_user=${scope_fields[2]}
     managed=${scope_fields[3]}
     folders=("${scope_fields[@]:4}")
+else
+    expected_source=$(sudo -n docker compose exec -T -u www-data app php artisan migrator:test-source "$request_id" </dev/null)
+    if [[ "$expected_source" != null ]]; then source_user=$expected_source; fi
 fi
 folder_args=()
 for folder in "${folders[@]}"; do

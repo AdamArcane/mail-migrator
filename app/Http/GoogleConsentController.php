@@ -2,7 +2,7 @@
 
 namespace App\Http;
 
-use App\Support\TestJobScope;
+use App\Support\SourceMailbox;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -19,27 +19,31 @@ final class GoogleConsentController
         return parse_url(config('app.url'), PHP_URL_SCHEME) === 'https'
             && is_string(config('google-oauth.client_id'))
             && str_ends_with(config('google-oauth.client_id'), '.apps.googleusercontent.com')
-            && filled(config('google-oauth.client_secret'))
-            && filter_var(config('google-oauth.test_email'), FILTER_VALIDATE_EMAIL) !== false;
+            && filled(config('google-oauth.client_secret'));
     }
 
     public function start(Request $request, string $id): RedirectResponse
     {
         abort_unless(self::enabled() && $request->session()->get('migration_id') === $id, 404);
-        $job = $this->eligible($id)->first(['test_job_scope']);
+        $job = $this->eligible($id)->first(['id']);
         abort_if($job === null, 404);
-        $scope = TestJobScope::decode($job->test_job_scope);
-        $email = $scope['source'] ?? config('google-oauth.test_email');
-        abort_unless(in_array($email, TestJobScope::sources(), true), 409);
         $state = bin2hex(random_bytes(32));
         $verifier = bin2hex(random_bytes(32));
-        $updated = $this->eligible($id)->update(['google_state_hash' => hash('sha256', $state)]);
+        // Race the worker claim atomically. A reconnect withdraws any queued
+        // approval and invalidates the old token before opening Google.
+        $updated = $this->eligible($id)->update([
+            'google_state_hash' => hash('sha256', $state),
+            'status' => 'awaiting_authorization', 'queued_at' => null, 'authorized_at' => null,
+            'google_authorized_email' => null, 'expected_source_email' => null, 'google_token' => null,
+            'test_job_scope' => null,
+            'google_token_expires_at' => null, 'source_folders' => null,
+            'destination_password' => null, 'updated_at' => now(),
+        ]);
         abort_unless($updated === 1, 404);
         $request->session()->put('google_flow', [
             'id' => $id,
             'state' => $state,
             'verifier' => $verifier,
-            'email' => $email,
             'expires' => now()->addMinutes(10)->timestamp,
         ]);
 
@@ -52,7 +56,7 @@ final class GoogleConsentController
             'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '='),
             'code_challenge_method' => 'S256',
             'access_type' => 'online',
-            'login_hint' => $email,
+            'prompt' => 'select_account',
         ], encoding_type: PHP_QUERY_RFC3986), 303);
     }
 
@@ -63,6 +67,7 @@ final class GoogleConsentController
 
         abort_unless(self::enabled()
             && is_array($flow)
+            && isset($flow['id'], $flow['state'], $flow['verifier'], $flow['expires'])
             && $request->session()->get('migration_id') === $flow['id']
             && now()->timestamp < $flow['expires']
             && is_string($state)
@@ -84,13 +89,13 @@ final class GoogleConsentController
         }
 
         try {
-            $token = $this->verifiedToken($code, $flow['verifier'], $flow['email'] ?? config('google-oauth.test_email'));
+            $token = $this->verifiedToken($code, $flow['verifier']);
         } catch (ConnectionException) {
             $token = null;
         }
 
         if ($token === null) {
-            $request->session()->flash('google_error', 'Google authorization failed. Use the configured test mailbox and grant mail access.');
+            $request->session()->flash('google_error', 'Google authorization failed. Choose a Google mailbox and grant the requested mail access.');
 
             return $redirect;
         }
@@ -99,8 +104,13 @@ final class GoogleConsentController
         $this->eligible($id)->where('google_state_hash', $exchange)->update([
             'google_state_hash' => null,
             'status' => 'awaiting_start',
+            'queued_at' => null,
+            'destination_password' => null,
             'authorized_at' => $now,
             'google_authorized_email' => $token['email'],
+            // Connection snapshot for operator review and subsequent worker claims.
+            'expected_source_email' => $token['email'],
+            'test_job_scope' => null,
             'google_token' => Crypt::encryptString($token['access_token']),
             'source_folders' => null,
             'google_token_expires_at' => $now->copy()->addSeconds(min($token['expires_in'], 3600) - 30),
@@ -110,7 +120,7 @@ final class GoogleConsentController
         return $redirect;
     }
 
-    private function verifiedToken(string $code, string $verifier, string $expectedEmail): ?array
+    private function verifiedToken(string $code, string $verifier): ?array
     {
         $tokenResponse = Http::asForm()->timeout(12)->withoutRedirecting()->post('https://oauth2.googleapis.com/token', [
             'client_id' => config('google-oauth.client_id'),
@@ -140,8 +150,8 @@ final class GoogleConsentController
         $email = $identity->json('email');
 
         return $identity->successful() && $identity->json('email_verified') === true
-            && is_string($email) && strcasecmp($email, $expectedEmail) === 0
-            ? ['email' => $expectedEmail, 'access_token' => $token['access_token'], 'expires_in' => $token['expires_in']]
+            && is_string($email) && SourceMailbox::valid($email)
+            ? ['email' => SourceMailbox::normalize($email), 'access_token' => $token['access_token'], 'expires_in' => $token['expires_in']]
             : null;
     }
 
@@ -154,7 +164,7 @@ final class GoogleConsentController
     {
         return DB::table('migration_requests')->where('id', $id)
             ->where('google_oauth', true)->where('start_policy', 'manual')
-            ->whereIn('status', ['awaiting_authorization', 'awaiting_start'])
+            ->whereIn('status', ['awaiting_authorization', 'awaiting_start', 'test_requested'])
             ->where('expires_at', '>', now());
     }
 }

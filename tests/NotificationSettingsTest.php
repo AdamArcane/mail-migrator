@@ -149,12 +149,12 @@ final class NotificationSettingsTest extends TestCase
         $mailer = Mockery::mock(NotificationMailer::class);
         $mailer->shouldReceive('send')->twice();
         $alerts = new EmailAlerts($mailer);
-        $alerts->scan(['backup_failed' => true]);
-        $alerts->scan(['backup_failed' => true]);
+        $alerts->scan(['dispatcher_failed' => true]);
+        $alerts->scan(['dispatcher_failed' => true]);
         $this->assertDatabaseCount('notification_events', 1);
         $this->assertSame(1, $alerts->deliver());
-        $alerts->scan(['backup_failed' => false]);
-        $alerts->scan(['backup_failed' => true]);
+        $alerts->scan(['dispatcher_failed' => false]);
+        $alerts->scan(['dispatcher_failed' => true]);
         $this->assertSame(1, $alerts->deliver());
         $this->assertDatabaseCount('notification_events', 2);
     }
@@ -211,7 +211,7 @@ final class NotificationSettingsTest extends TestCase
         $mailer = Mockery::mock(NotificationMailer::class);
         $mailer->shouldReceive('send')->times(3)->andThrow(new \RuntimeException('Private SMTP failure'));
         $alerts = new EmailAlerts($mailer);
-        $alerts->scan(['backup_failed' => true]);
+        $alerts->scan(['dispatcher_failed' => true]);
         $this->assertSame(0, $alerts->deliver());
         $this->assertSame(0, $alerts->deliver());
         $this->travel(61)->seconds();
@@ -253,5 +253,29 @@ final class NotificationSettingsTest extends TestCase
         $plain = $mailer->transport(['encryption' => 'none'] + $settings);
         $this->assertFalse($plain->isAutoTls());
         $this->assertFalse($plain->isTlsRequired());
+    }
+
+    public function test_retired_backup_alerts_are_cancelled_without_changing_smtp_or_migration_alerts(): void
+    {
+        $this->save();
+        $settings = NotificationSettings::get();
+        $mailer = Mockery::mock(NotificationMailer::class);
+        $mailer->shouldNotReceive('send');
+        $alerts = new EmailAlerts($mailer);
+        $backup = $alerts->enqueue('operation:backup_failed:1', 'operations', 'Legacy backup', 'Legacy');
+        $restore = $alerts->enqueue('operation:restore_stale:1', 'operations', 'Legacy restore', 'Legacy');
+        $this->assertSame(0, $alerts->deliver());
+        $migrationEvent = $alerts->enqueue('migration:fixture', 'migration', 'Migration needs review', 'Fixture');
+        DB::table('notification_incidents')->insert(['key' => 'backup_failed', 'active' => true, 'episode' => 1, 'updated_at' => now()]);
+        $retirement = require base_path('database/migrations/2026_11_07_000004_retire_backup_alerts.php');
+        $retirement->up();
+        foreach ([$backup, $restore] as $id) {
+            $this->assertDatabaseHas('notification_events', ['id' => $id, 'status' => 'cancelled', 'next_attempt_at' => null]);
+        }
+        $this->assertDatabaseHas('notification_events', ['id' => $migrationEvent, 'status' => 'pending']);
+        $this->assertSame($settings['smtp_password'], NotificationSettings::get()['smtp_password']);
+        $this->assertDatabaseMissing('notification_incidents', ['key' => 'backup_failed']);
+        $this->get(self::PATH, self::HEADERS)->assertOk()->assertSee('Migration dispatcher problems')
+            ->assertDontSee('Backup, restore-check');
     }
 }

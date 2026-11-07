@@ -18,6 +18,7 @@ final class TestInvitation
             'id' => $id,
             'invitation_hash' => hash('sha256', $token),
             'name' => $name,
+            'expected_source_email' => null,
             'test_job_scope' => $scope === null ? null : json_encode($scope, JSON_THROW_ON_ERROR),
             'operator_invitation_token' => $name === null ? null : Crypt::encryptString($token),
             'expires_at' => $now->copy()->addDays(7),

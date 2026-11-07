@@ -5,6 +5,7 @@ namespace App\Http;
 use App\Support\GoogleImapFolders;
 use App\Support\MigrationDestination;
 use App\Support\SourceFolders;
+use App\Support\SourceMailbox;
 use App\Support\TestInvitation;
 use App\Support\TestJobScope;
 use Illuminate\Database\Query\Builder;
@@ -28,7 +29,7 @@ final class OperatorController
         return response()->view('operator', [
             'jobs' => DB::table('migration_requests')->where('google_oauth', true)
                 ->latest('created_at')->limit(30)->select([
-                    'id', 'name', 'status', 'expires_at', 'google_token_expires_at', 'google_authorized_email',
+                    'id', 'name', 'status', 'expires_at', 'google_token_expires_at', 'google_authorized_email', 'expected_source_email',
                     'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'test_failure_reason',
                 ])->selectRaw('operator_invitation_token IS NOT NULL AS has_operator_links')->get(),
             'enabled' => GoogleConsentController::enabled() && config('migrator.start_policy') === 'manual',
@@ -61,7 +62,7 @@ final class OperatorController
         $job = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
             ->first([
                 'id', 'name', 'status', 'start_policy', 'expires_at', 'google_authorized_email',
-                'google_token_expires_at', 'test_job_scope', 'test_failure_reason',
+                'google_token_expires_at', 'test_job_scope', 'test_failure_reason', 'expected_source_email',
                 'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied',
             ]);
         abort_if($job === null, 404);
@@ -70,12 +71,15 @@ final class OperatorController
         $fresh = $job->google_authorized_email && $job->google_token_expires_at
             && Carbon::parse($job->google_token_expires_at)->gt(now()->addMinutes(5));
         $enabled = config('migrator.start_policy') === 'manual' && $job->start_policy === 'manual';
-        $sourceApproved = in_array($job->google_authorized_email, TestJobScope::sources(), true);
+        $sourceApproved = SourceMailbox::valid($job->expected_source_email)
+            && SourceMailbox::matches($job->expected_source_email, $job->google_authorized_email);
         $folders = null;
+        $sourceReviewToken = null;
         if ($active && $fresh && $enabled && $sourceApproved && $job->status === 'awaiting_start') {
             $eligible = $this->readyToStart($id, now());
             $connection = $eligible->first(['google_authorized_email', 'google_token', 'source_folders']);
             if ($connection !== null && $connection->google_authorized_email === $job->google_authorized_email) {
+                $sourceReviewToken = SourceMailbox::reviewToken($id, $connection);
                 $folders = $this->discoverFolders($eligible, $connection, $imap, $request->boolean('refresh_folders'));
             }
         }
@@ -88,6 +92,7 @@ final class OperatorController
             'fresh' => $fresh,
             'enabled' => $enabled,
             'sourceApproved' => $sourceApproved,
+            'sourceReviewToken' => $sourceReviewToken,
             'destinations' => TestJobScope::destinations(),
             'savedDestinations' => $this->savedDestinations(),
             'folders' => $folders === null ? null : SourceFolders::tree($folders),
@@ -109,9 +114,9 @@ final class OperatorController
         abort_unless(GoogleConsentController::enabled() && config('migrator.start_policy') === 'manual', 409);
         $input = $request->validate([
             'name' => ['required', 'string', 'max:120'],
-            'provider' => ['required', 'string', Rule::in(['google'])],
+            'provider' => ['sometimes', 'string', Rule::in(['google'])],
         ]);
-        $invite = TestInvitation::issue('manual', $input['provider'] === 'google', $input['name']);
+        $invite = TestInvitation::issue('manual', true, $input['name']);
 
         return new RedirectResponse(route('operator.links', ['id' => $invite['id']], false), 303);
     }
@@ -121,13 +126,14 @@ final class OperatorController
         $this->authorize($request);
         $job = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
             ->where('expires_at', '>', now())->whereNotNull('operator_invitation_token')
-            ->first(['name', 'operator_invitation_token']);
+            ->first(['name', 'operator_invitation_token', 'expected_source_email', 'google_authorized_email']);
         abort_if($job === null, 404);
         $token = Crypt::decryptString($job->operator_invitation_token);
         $origin = rtrim(config('app.url'), '/');
 
         return response()->view('operator-invite', [
             'name' => $job->name,
+            'sourceEmail' => $job->google_authorized_email,
             'invite' => $origin.route('invite', ['token' => $token], false),
             'embed' => $origin.route('invite.embed', ['token' => $token], false),
         ], headers: [
@@ -144,7 +150,10 @@ final class OperatorController
         $connection = $eligible->first(['google_authorized_email', 'google_token', 'source_folders']);
         $source = $connection->google_authorized_email ?? null;
         abort_unless($source !== null, 409, 'This request needs fresh Google consent or has already started.');
-        abort_unless(in_array($source, TestJobScope::sources(), true), 409, 'This Google mailbox is no longer approved.');
+        $review = $request->input('source_review_token');
+        abort_unless(is_string($review) && hash_equals(SourceMailbox::reviewToken($id, $connection), $review),
+            409, 'The mailbox connection changed. Reopen setup and review the connected mailbox before starting.');
+        abort_unless(SourceMailbox::valid($source), 409, 'Reconnect the source mailbox before continuing.');
         $folders = $this->discoverFolders($eligible, $connection, $imap);
         abort_if($folders === null, 409, 'Could not check the source folders. Reopen setup and refresh the list.');
         $selectable = [];
@@ -240,6 +249,7 @@ final class OperatorController
     {
         return DB::table('migration_requests')->where('id', $id)
             ->where('google_oauth', true)->where('start_policy', 'manual')
+            ->whereColumn('google_authorized_email', 'expected_source_email')
             ->where('status', 'awaiting_start')->where('expires_at', '>', $now)
             ->whereNotNull('google_token')->where('google_token_expires_at', '>', $now->copy()->addMinutes(5));
     }

@@ -10,12 +10,6 @@ final class EmailAlerts
     public const OPERATIONS = [
         'dispatcher_failed' => 'The migration dispatcher failed. Check the worker service before starting another migration.',
         'dispatcher_disabled' => 'The migration dispatcher timer is not active. Queued migrations will not start.',
-        'backup_failed' => 'The encrypted backup service failed. Check backup operations and take a new verified backup.',
-        'backup_disabled' => 'The encrypted backup timer is not active.',
-        'backup_stale' => 'No completed encrypted backup was found within the last 36 hours.',
-        'restore_failed' => 'The isolated backup restore check failed. Check the backup and recovery key.',
-        'restore_disabled' => 'The isolated restore-check timer is not active.',
-        'restore_stale' => 'No successful isolated restore check was recorded within the last eight days.',
     ];
 
     public function __construct(private NotificationMailer $mailer) {}
@@ -87,6 +81,8 @@ final class EmailAlerts
             return 0;
         }
         $query = DB::table('notification_events')->where('attempts', '<', 3)
+            ->where('event_key', 'not like', 'operation:backup_%')
+            ->where('event_key', 'not like', 'operation:restore_%')
             ->where(fn ($due) => $due->where(fn ($pending) => $pending->whereIn('status', ['pending', 'failed'])->where('next_attempt_at', '<=', now()))
                 ->orWhere(fn ($abandoned) => $abandoned->where('status', 'sending')->where('claimed_until', '<=', now())));
         if ($onlyId !== null) {

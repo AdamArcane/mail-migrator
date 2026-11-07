@@ -2,10 +2,12 @@
 
 namespace App\Http;
 
+use App\Support\SupportedSourceProviders;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 final class ClientMigrationController
 {
@@ -32,7 +34,17 @@ final class ClientMigrationController
             'job' => $this->authorizedJob($request, $id),
             'providers' => self::PROVIDERS,
             'provider' => null,
+            'supportedProviders' => SupportedSourceProviders::labels(),
         ]);
+    }
+
+    public function authorizeProvider(Request $request, string $id): RedirectResponse
+    {
+        $job = $this->authorizedJob($request, $id);
+        abort_unless($job->google_oauth, 409);
+        $input = $request->validate(['provider' => ['required', 'string', Rule::in(array_keys(SupportedSourceProviders::labels()))]]);
+
+        return app(SupportedSourceProviders::authorizer($input['provider']))->start($request, $id);
     }
 
     public function consent(Request $request, string $id, string $provider): Response

@@ -4,12 +4,15 @@
     <h1>Mail migration invitation</h1>
     <p>An operator starts the migration after you authorize your mailbox.</p>
     <p>Request <code>{{ $job->id }}</code></p>
+    @if ($job->google_oauth && $job->google_authorized_email)
+        <p><strong>Connected mailbox:</strong> {{ $job->google_authorized_email }}</p>
+    @endif
 
     @if (session('google_error'))
         <p role="alert">{{ session('google_error') }}</p>
     @endif
 
-    @if ($job->google_oauth && in_array($job->status, ['awaiting_authorization', 'awaiting_start'], true))
+    @if ($job->google_oauth && in_array($job->status, ['awaiting_authorization', 'awaiting_start', 'test_requested'], true))
         @include('google-authorization-status')
     @elseif ($provider !== null)
         <h2>Simulate {{ $providers[$provider] }} authorization</h2>

@@ -1,13 +1,14 @@
 # Debian VM deployment
 
-For scheduled encrypted backups, isolated restore drills, and replacement-VM
-recovery, see [backup operations](backups.md).
+Backup and recovery scheduling are handled by the hosting platform. See
+[infrastructure responsibilities](infrastructure.md) for the state and matching
+key a platform snapshot must preserve.
 
 1. Create a dedicated Debian 13 VM on Proxmox. Install Docker Engine with the Compose plugin and enroll the VM in Tailscale. Restrict tailnet access to designated operators and testers. Use a dedicated deployment identity on the VM and a read-only GitHub deploy key kept outside the checkout. Treat Docker access as administrator access on the VM.
 2. Clone the private repository, check out a reviewed commit, then copy `.env.example` as described in the README. Keep file permissions at `0600`. Set `APP_URL` to the exact HTTPS origin clients will visit and `SESSION_SECURE_COOKIE=true`. Keep `APP_DEBUG=false`. Generate a unique `APP_KEY` for this environment.
 3. Build, start and migrate using the README commands. The app publishes only on VM loopback and uses a named volume for SQLite. Enable MagicDNS and HTTPS for the tailnet. Run `sudo tailscale serve --bg http://127.0.0.1:8080` on the VM, then check `tailscale serve status` and use the reported HTTPS hostname for `APP_URL`. If you edit `.env`, apply the change with `docker compose up -d`. [Tailscale Serve documentation](https://tailscale.com/docs/reference/tailscale-cli/serve)
 4. From a permitted tailnet device, verify `https://<vm-name>.<tailnet>.ts.net/up`. Issue and open a new test invitation, confirm the browser lands on a clean status URL, and exercise manual and automatic start with separate requests. Verify the cookie is Secure and HttpOnly. Test the revoked and expired cases, and confirm a browser outside the tailnet cannot reach the service. If the app rejects the host, check that the proxy forwards the original Host and that it matches `APP_URL`.
-5. For updates, back up the database and key separately, build the new image, stop ingress during schema changes, run migrations as `www-data`, then smoke test before restoring ingress. Take a consistent SQLite backup using SQLite's backup API or by stopping the app before copying the volume data. Restore the matching database and previous image together if the schema change requires rollback. Keep backups and the key outside GitHub. Use `docker compose down` without the volume removal flag.
+5. For updates, follow the infrastructure's snapshot policy, build the new image, pause dispatch and stop ingress during schema changes, run migrations as `www-data`, then smoke test before restoring ingress and dispatch. Any infrastructure restore must use the matching database, app key, and app version. Keep secrets outside GitHub. Use `docker compose down` without the volume removal flag.
 
 Session files live inside the app container. Recreating it signs out testers, who can reopen a still-valid invite. The health endpoint confirms Laravel can boot. The invitation smoke test also exercises storage and the database.
 

@@ -30,9 +30,8 @@ change them.
   sanitized guidance and an operator detail link. Old failures from before
   notifications were enabled are not replayed. Invitation bearer links, access
   tokens, mailbox passwords, and raw worker output are never included.
-- Operations: dispatcher, backup, and restore service failures; inactive
-  dispatch/backup/restore timers; no completed encrypted backup in 36 hours;
-  and no successful isolated restore verification in eight days.
+- Dispatcher problems: a failed migration dispatcher service or an inactive
+  dispatcher timer. Backup scheduling and backup alerts are outside this app.
 
 `arcane-mail-notifications.timer` checks every minute. The host reports fixed
 health flags to the app; the web container receives no Docker socket or general
@@ -67,10 +66,10 @@ sudo journalctl -u arcane-mail-notifications.service
 ```
 
 The notification settings, encrypted SMTP password, incident state, and delivery
-records live in SQLite and are included in encrypted backups. Restore checks
-decrypt any saved SMTP password with the restored app key, and render the admin
-settings pages without network access or sending email. Successful restore
-checks write a persistent receipt so their freshness survives VM reboots.
+records live in SQLite. The existing SMTP configuration is retained when backup
+alerts are retired. Unsent legacy backup/restore alerts are cancelled and also
+excluded from delivery; sent history remains available. Infrastructure-owned
+recovery must preserve the matching application key to decrypt saved credentials.
 
 Initial delivery was tested against a loopback-only SMTP fixture, including
 password authentication and rejection of a STARTTLS downgrade. Those protocol checks used synthetic credentials and sent no external email.

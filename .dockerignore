@@ -7,3 +7,5 @@ storage/*
 bootstrap/cache/*
 worker
 .deployed-commit
+
+**/__pycache__

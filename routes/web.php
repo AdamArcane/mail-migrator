@@ -16,6 +16,7 @@ Route::get('/oauth/google/callback', [GoogleConsentController::class, 'callback'
 Route::prefix('migration/{id}')->where(['id' => '[0-9a-f-]{36}'])->group(function (): void {
     Route::get('/', [ClientMigrationController::class, 'status'])->name('migration.status');
     Route::post('/google', [GoogleConsentController::class, 'start'])->name('google.start');
+    Route::post('/authorize', [ClientMigrationController::class, 'authorizeProvider'])->name('migration.provider.authorize');
     Route::get('/mock/{provider}', [ClientMigrationController::class, 'consent'])
         ->whereIn('provider', array_keys(ClientMigrationController::PROVIDERS))
         ->name('migration.consent');

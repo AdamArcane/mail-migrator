@@ -1,6 +1,6 @@
 # Arcane Tech Mail Migrator
 
-A Laravel 13 and Docker Compose staging app for Arcane Tech's mailbox migration workflow. The client can open a private invitation, simulate Google or Microsoft consent in a separate tab, and view request status. The app supports opt-in Google browser consent for one configured test mailbox. Other consent remains simulated. Operators can launch the isolated single-folder IMAP test on the VM and report its status to Laravel.
+A Laravel 13 and Docker Compose app for Arcane Tech's operator-managed mailbox migration workflow. The operator creates an invitation; the recipient chooses a supported source provider and authorizes the mailbox they want to migrate. Google is currently supported. The operator reviews the verified connected mailbox, destination and folders before starting the copy. Reconnecting withdraws any approval and requires a new review. Copy workers retain attempt history and verify a duplicate-free rerun. The current deployment remains tailnet-only staging.
 
 ## Run locally
 
@@ -36,6 +36,6 @@ docker run --rm arcane-mail-migrator-test composer test
 
 See [Deployment and SuiteDash](docs/deployment.md) and the [isolated worker integration plan](docs/worker.md).
 
-See [encrypted backups and restore checks](docs/backups.md) for operational recovery.
+State recovery and backups belong to the hosting platform; see [infrastructure responsibilities](docs/infrastructure.md).
 
 See [admin email notifications](docs/notifications.md) to configure SMTP alerts.

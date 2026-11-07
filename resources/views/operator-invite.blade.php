@@ -12,6 +12,7 @@
     </div>
     <section class="operator-card form-card" aria-labelledby="invitation-links">
         <h2 id="invitation-links">Invitation links</h2>
+        <p><strong>Source mailbox:</strong> {{ $sourceEmail ?? 'Chosen by the recipient during authorization' }}</p>
         <div class="form-field">
             <label for="invite-url">Direct invitation URL</label>
             <p class="field-hint">Send this link to the recipient.</p>

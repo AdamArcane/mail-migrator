@@ -44,6 +44,7 @@
         <tr role="row">
             <td role="cell">
                 <strong class="request-name">{{ $job->name ?: 'Unnamed migration' }}</strong>
+                @if ($job->google_authorized_email)<span class="field-hint">{{ $job->google_authorized_email }}</span>@endif
                 <code class="request-id">{{ $job->id }}</code>
             </td>
             <td role="cell"><span class="status-pill status-pill--{{ $tone }}">{{ $label }}</span></td>

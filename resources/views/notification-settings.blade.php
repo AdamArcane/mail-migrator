@@ -47,7 +47,7 @@
                 <input type="hidden" name="migration_failures" value="0">
                 <label><input type="checkbox" name="migration_failures" value="1" @checked(old('migration_failures', $settings['migration_failures']))> Migration failures and interrupted runs</label>
                 <input type="hidden" name="operational_failures" value="0">
-                <label><input type="checkbox" name="operational_failures" value="1" @checked(old('operational_failures', $settings['operational_failures']))> Backup, restore-check, and dispatcher problems</label>
+                <label><input type="checkbox" name="operational_failures" value="1" @checked(old('operational_failures', $settings['operational_failures']))> Migration dispatcher problems</label>
             </fieldset>
             <div class="form-actions"><button type="submit">Save notification settings</button></div>
         </form>

@@ -15,7 +15,7 @@
     @endif
     <section class="operator-card form-card" aria-labelledby="setup-heading">
         <h2 id="setup-heading">Migration setup</h2>
-        <p><strong>Google source:</strong> {{ $job->google_authorized_email ?? $scope['source'] ?? 'Not confirmed' }}</p>
+        <p><strong>Connected source mailbox:</strong> {{ $job->google_authorized_email ?? 'Waiting for the recipient to choose and authorize a mailbox' }}</p>
         @if (! $active)
             <p>This invitation has expired or been revoked.</p>
         @elseif ($job->status === 'awaiting_authorization')
@@ -23,7 +23,7 @@
         @elseif ($job->status === 'awaiting_start' && ! $fresh)
             <p>Ask the recipient to reopen their invitation and reconnect Google before starting.</p>
         @elseif ($job->status === 'awaiting_start' && ! $sourceApproved)
-            <p>This Google mailbox is no longer approved for staging migrations.</p>
+            <p>Reconnect the source mailbox before continuing.</p>
         @elseif ($job->status === 'awaiting_start' && ! $enabled)
             <p>Manual start is unavailable.</p>
         @elseif ($job->status === 'awaiting_start')
@@ -45,6 +45,7 @@
                 @endphp
                 <form method="post" action="{{ route('operator.start', ['id' => $job->id], false) }}">
                     @csrf
+                    <input type="hidden" name="source_review_token" value="{{ $sourceReviewToken }}">
                     <div class="form-field">
                         <label for="destination">Destination mailbox</label>
                         <select id="destination" name="destination" required>
@@ -88,7 +89,7 @@
                             <p class="field-error" role="alert">{{ $message }}</p>
                         @endforeach
                     </fieldset>
-                    <p>Review the destination and selected folders before starting. Your choices are saved when you queue the copy.</p>
+                    <p>Review the connected source mailbox, destination, and selected folders before starting. Your approval applies to this connection; reconnecting requires a new review.</p>
                     <div class="form-actions"><button type="submit">Start migration</button></div>
                 </form>
             @endif

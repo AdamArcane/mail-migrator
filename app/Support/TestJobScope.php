@@ -7,7 +7,7 @@ final class TestJobScope
     public static function sources(): array
     {
         return array_values(array_unique(array_filter(
-            array_map('trim', explode(',', config('migrator.test_google_sources') ?: (config('google-oauth.test_email') ?? ''))),
+            array_map(fn ($email) => strtolower(trim($email)), explode(',', config('migrator.test_google_sources') ?: (config('google-oauth.test_email') ?? ''))),
             fn (string $email) => filter_var($email, FILTER_VALIDATE_EMAIL) !== false,
         )));
     }
@@ -37,7 +37,7 @@ final class TestJobScope
             ? MigrationDestination::validEndpoint($scope['destination_host'], $scope['destination'])
             : (self::destinations()[$scope['destination']] ?? null) === $scope['destination_host'];
 
-        return in_array($scope['source'], self::sources(), true)
+        return SourceMailbox::valid($scope['source'])
             && $destinationApproved
             && $scope['folders'] !== []
             && count($scope['folders']) <= SourceFolders::MAX_SELECTION
