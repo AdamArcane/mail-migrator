@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ ($# != 2 && $# != 3) || ! "$1" =~ ^[0-9a-f-]{36}$ ]]; then
-    echo "Usage: bash worker/run-test REQUEST_ID [GOOGLE_DIR] DESTINATION_DIR" >&2
+if [[ ($# < 1 || $# > 3) || ! "$1" =~ ^[0-9a-f-]{36}$ ]]; then
+    echo "Usage: bash worker/run-test REQUEST_ID [GOOGLE_DIR DESTINATION_DIR | DESTINATION_DIR]" >&2
     exit 2
 fi
 request_id=$1
 
 umask 077
 s=
-d=$2
+d=${2:-}
 if [[ $# == 3 ]]; then
     s=$2
     d=$3
@@ -18,13 +18,29 @@ secret_root=/run/arcane-imap-secrets
 
 uid=$(id -u)
 gid=$(id -g)
-[[ "$d" =~ ^$secret_root/arcane-imap-$uid\.[[:alnum:]]{8}$ ]]
+
 [[ "$(stat -c '%u:%a' worker/mailboxes.local)" == "$uid:600" ]]
 mapfile -t mailboxes < worker/mailboxes.local
 [[ "${#mailboxes[@]}" == 3 ]]
 source_user=${mailboxes[0]}
 dest_host=${mailboxes[1]}
 dest_user=${mailboxes[2]}
+folders=(Arcane-IMAP-Test)
+scope=$(sudo -n docker compose exec -T -u www-data app php artisan migrator:test-scope "$request_id" </dev/null)
+if [[ "$scope" != null ]]; then
+    [[ -z "$d" && -z "$s" ]] || { echo 'Scoped jobs use browser consent and the saved password for their configured destination.' >&2; exit 1; }
+    mapfile -t scope_fields < <(python3 -c 'import json,sys; scope=json.load(sys.stdin); print(scope["source"],scope["destination_host"],scope["destination"],*scope["folders"],sep="\n")' <<< "$scope")
+    [[ "${#scope_fields[@]}" -ge 4 && "${#scope_fields[@]}" -le 8 ]]
+    source_user=${scope_fields[0]}
+    dest_host=${scope_fields[1]}
+    dest_user=${scope_fields[2]}
+    folders=("${scope_fields[@]:3}")
+fi
+folder_args=()
+for folder in "${folders[@]}"; do
+    [[ "$folder" =~ ^Arcane-IMAP-Test([-_][A-Za-z0-9_-]{1,40})?$ ]]
+    folder_args+=(--folder "$folder")
+done
 [[ "$source_user" =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]]
 [[ "$dest_user" =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]]
 [[ "$dest_host" =~ ^[[:alnum:]][[:alnum:].-]+[[:alnum:]]$ ]]
@@ -37,8 +53,20 @@ private_file() {
 private_dir() {
     [[ -d "$1" && ! -L "$1" && "$(stat -c '%u:%a' "$1")" == "$uid:700" ]]
 }
-private_dir "$d"
-private_file "$d/destination"
+if [[ -n "$d" ]]; then
+    [[ "$d" =~ ^$secret_root/arcane-imap-$uid\.[[:alnum:]]{8}$ ]]
+    private_dir "$d"
+    private_file "$d/destination"
+else
+    saved_dir="$HOME/.config/arcane-imap-worker"
+    if [[ "$dest_host" == "${mailboxes[1]}" && "$dest_user" == "${mailboxes[2]}" ]]; then
+        saved="$saved_dir/destination"
+    else
+        key=$(printf '%s\n%s' "$dest_host" "$dest_user" | sha256sum | cut -d ' ' -f1)
+        saved="$saved_dir/destination-$key"
+    fi
+    private_file "$saved" || { echo 'No private saved password for this test destination.' >&2; exit 1; }
+fi
 if [[ -n "$s" ]]; then
     [[ "$s" =~ ^$secret_root/arcane-google-$uid\.[[:alnum:]]{8}$ ]]
     private_dir "$s"
@@ -80,6 +108,11 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+if [[ -z "$d" ]]; then
+    d="$run/destination-credentials"
+    mkdir "$d"
+    install -m 600 -- "$saved" "$d/destination"
+fi
 for i in 0 1; do
     setsid socat -T 45 "UNIX-LISTEN:$run/imap$i.sock,mode=0600,fork,max-children=6" "TCP4:${ips[$i]}:993,connect-timeout=10" </dev/null 9>&- >"$run/relay$i.log" 2>&1 &
     pids+=("$!")
@@ -116,7 +149,7 @@ run_phase() {
         --passfile2 /destination-password --ssl2 \
         --sslargs2 SSL_verify_mode=1 --sslargs2 SSL_verifycn_scheme=imap \
         --sslargs2 "SSL_verifycn_name=$dest_host" --sslargs2 "SSL_hostname=$dest_host" \
-        --folder Arcane-IMAP-Test --noexpunge1 --noexpunge2 --noresyncflags \
+        "${folder_args[@]}" --noexpunge1 --noexpunge2 --noresyncflags \
         --nolog --noreleasecheck --nosslcheck --exitwhenover 52428800 \
         "$@" </dev/null >"$logfile" 2>&1 || rc=$?
     printf '%s exit: %s\n' "$phase" "$rc"
@@ -126,7 +159,7 @@ run_phase() {
     fi
     if [[ "$phase" != login ]]; then
         grep -E '^(Folders synced +: [0-9]+/[0-9]+ synced|Messages (transferred|skipped|deleted on host[12]|found duplicate on host[12]|found in host[12] not in host[12]) +: [0-9]+|Final difference host2 - host1 +: [-0-9]+ messages)' "$logfile"
-        grep -Eq '^Folders synced +: 1/1 synced' "$logfile"
+        grep -Eq "^Folders synced +: ${#folders[@]}/${#folders[@]} synced" "$logfile"
     fi
 }
 if [[ -n "$s" ]]; then

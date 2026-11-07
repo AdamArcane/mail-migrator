@@ -42,3 +42,41 @@ body.embedded { padding: 0; color: #40201f; font-size: .9375rem; }
     .migration-panel { display: grid; grid-template-columns: 40px minmax(0, 1fr); padding: 12px; gap: 10px; }
     .migration-actions { grid-column: 2; }
 }
+select { display: block; width: 100%; padding: 8px; margin: 4px 0 14px; font: inherit; }
+
+/* Operator workspace */
+body.operator-ui { background: #f5f6f8; padding: clamp(12px, 3.5vw, 44px); color: #222936; }
+.operator-ui main { max-width: 74rem; background: transparent; border: 0; border-radius: 0; padding: 0; }
+.operator-ui header { padding: 0 0 16px; border-bottom: 1px solid #dde1e8; }
+.page-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin: 28px 0 24px; }
+.page-heading h1 { margin: 0; }
+.page-heading p { margin: 7px 0 0; color: #515d6c; }
+.operator-card { background: #fff; border: 1px solid #dde1e8; border-radius: 14px; }
+.card-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 16px 20px; }
+.card-heading h2, .form-card h2 { margin: 0; }
+.live-label, .field-hint, .request-id { color: #515d6c; font-size: .875rem; }
+.operator-ui th { font-size: .8125rem; font-weight: 700; color: #4e5866; background: #f5f6f8; }
+.operator-ui td, .operator-ui th { padding: 13px 16px; }
+.operator-ui tr:last-child td { border-bottom: 0; }
+.request-name, .request-id { display: block; }
+.request-id { overflow-wrap: anywhere; font-size: .75rem; }
+.status-pill { display: inline-block; border-radius: 999px; padding: 3px 9px; font-size: .8125rem; font-weight: 700; }
+.status-pill--neutral { background: #eff1f5; color: #3e495a; }
+.status-pill--ready { background: #e9f4ed; color: #1e5438; }
+.status-pill--progress { background: #eaf0f6; color: #2a4a65; }
+.status-pill--attention { background: #fff1db; color: #6a400c; }
+.row-actions, .form-actions, .copy-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.row-actions button, .row-actions .button { font-size: .875rem; padding: 6px 10px; white-space: nowrap; }
+.button.button-secondary { background: #fff; color: #6d2530; border: 1px solid #dfcbd0; }
+.operator-flow { max-width: 42rem; margin: 20px auto 0; }
+.back-link { font-size: .9rem; font-weight: 650; }
+.form-card { padding: clamp(16px, 3vw, 28px); }
+.form-field { margin: 0 0 20px; }
+.form-card h2 + .form-field { margin-top: 16px; }
+.form-field label, .form-field select { margin: 0; }
+.form-field input, .form-field select { border: 1px solid #aab3bf; border-radius: 7px; background: #fff; padding: 9px 11px; }
+.form-field select { margin-top: 4px; }
+.field-hint, .field-error { margin: 4px 0; }
+.field-error { color: #852638; }
+.copy-field input { flex: 1 1 15rem; width: auto; min-width: 0; margin: 0; }
+#copy-status { min-height: 1.5em; margin-bottom: 0; color: #1e5438; }

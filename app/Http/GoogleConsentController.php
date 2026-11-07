@@ -2,6 +2,7 @@
 
 namespace App\Http;
 
+use App\Support\TestJobScope;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -25,6 +26,11 @@ final class GoogleConsentController
     public function start(Request $request, string $id): RedirectResponse
     {
         abort_unless(self::enabled() && $request->session()->get('migration_id') === $id, 404);
+        $job = $this->eligible($id)->first(['test_job_scope']);
+        abort_if($job === null, 404);
+        $scope = TestJobScope::decode($job->test_job_scope);
+        abort_if($scope !== null && ! TestJobScope::approved($scope), 409);
+        $email = $scope['source'] ?? config('google-oauth.test_email');
         $state = bin2hex(random_bytes(32));
         $verifier = bin2hex(random_bytes(32));
         $updated = $this->eligible($id)->update(['google_state_hash' => hash('sha256', $state)]);
@@ -33,6 +39,7 @@ final class GoogleConsentController
             'id' => $id,
             'state' => $state,
             'verifier' => $verifier,
+            'email' => $email,
             'expires' => now()->addMinutes(10)->timestamp,
         ]);
 
@@ -45,7 +52,7 @@ final class GoogleConsentController
             'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '='),
             'code_challenge_method' => 'S256',
             'access_type' => 'online',
-            'login_hint' => config('google-oauth.test_email'),
+            'login_hint' => $email,
         ], encoding_type: PHP_QUERY_RFC3986), 303);
     }
 
@@ -77,7 +84,7 @@ final class GoogleConsentController
         }
 
         try {
-            $token = $this->verifiedToken($code, $flow['verifier']);
+            $token = $this->verifiedToken($code, $flow['verifier'], $flow['email'] ?? config('google-oauth.test_email'));
         } catch (ConnectionException) {
             $token = null;
         }
@@ -101,7 +108,7 @@ final class GoogleConsentController
         return $redirect;
     }
 
-    private function verifiedToken(string $code, string $verifier): ?array
+    private function verifiedToken(string $code, string $verifier, string $expectedEmail): ?array
     {
         $tokenResponse = Http::asForm()->timeout(12)->withoutRedirecting()->post('https://oauth2.googleapis.com/token', [
             'client_id' => config('google-oauth.client_id'),
@@ -131,7 +138,7 @@ final class GoogleConsentController
         $email = $identity->json('email');
 
         return $identity->successful() && $identity->json('email_verified') === true
-            && is_string($email) && strcasecmp($email, config('google-oauth.test_email')) === 0
+            && is_string($email) && strcasecmp($email, $expectedEmail) === 0
             ? $token : null;
     }
 

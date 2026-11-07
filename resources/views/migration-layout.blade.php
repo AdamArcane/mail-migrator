@@ -9,7 +9,7 @@
 <body class="@yield('body-class')">
 <main>
     @section('brand')
-    <header><span class="brand">ARCANE TECH</span><span class="tag">TEST STAGING</span></header>
+    <header><span class="brand">ARCANE TECH</span><span class="tag">STAGING</span></header>
     @show
     @yield('content')
 </main>

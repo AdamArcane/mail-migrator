@@ -2,7 +2,7 @@
 @section('title', 'Mail migration invitation')
 @section('content')
     <h1>Mail migration invitation</h1>
-    <p>Staging for disposable test mailboxes. An operator starts each test copy.</p>
+    <p>An operator starts the migration after you authorize your mailbox.</p>
     <p>Request <code>{{ $job->id }}</code></p>
 
     @if (session('google_error'))
@@ -29,17 +29,17 @@
         <h2>Waiting for operator approval</h2>
         <p>{{ $providers[$job->mock_provider] }} test authorization recorded.</p>
     @elseif ($job->status === 'test_requested')
-        <h2>Test copy queued by operator</h2>
+        <h2>Migration queued</h2>
         <p>Refresh for updates.</p>
     @elseif ($job->status === 'test_running')
-        <h2>Test copy running</h2>
-        <p>The worker is checking the two test mailboxes and copying Arcane-IMAP-Test. Refresh for updates.</p>
+        <h2>Migration in progress</h2>
+        <p>Your selected folders are being copied. Refresh for updates.</p>
     @elseif ($job->status === 'test_succeeded')
-        <h2>Test copy complete</h2>
+        <h2>Migration complete</h2>
         <p>The rerun verified that no duplicate messages were added.</p>
     @elseif ($job->status === 'test_failed')
-        <h2>Test copy could not be verified</h2>
-        <p>The operator can review the worker result before starting another test.</p>
+        <h2>Migration needs review</h2>
+        <p>An operator will review the result.</p>
     @elseif ($job->status === 'queued')
         <h2>Queued in test mode</h2>
         <p>{{ $providers[$job->mock_provider] }} test authorization recorded. This request will not transfer mail.</p>

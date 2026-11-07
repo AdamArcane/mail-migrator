@@ -9,13 +9,13 @@
     $state = $job->status === 'awaiting_start' && ! $freshConsent ? 'reconnect' : $job->status;
 
     [$label, $detail, $tone] = match ($state) {
-        'awaiting_authorization' => ['Google authorization needed', 'Connect your Google mailbox to get started.', 'action'],
+        'awaiting_authorization' => ['Google authorization needed', 'Authorize your Google mailbox to accept this invitation.', 'action'],
         'reconnect' => ['Reconnect Google', 'Your Google authorization needs to be renewed before the copy can start.', 'action'],
-        'awaiting_start' => ['Waiting for operator approval', 'Google mailbox connected. Arcane Tech will start the test copy.', 'success'],
-        'test_requested' => ['Queued', 'Arcane Tech approved the request. The test copy will start shortly.', 'progress'],
-        'test_running' => ['Copy in progress', 'The test copy is running.', 'progress'],
-        'test_succeeded' => ['Test copy complete', 'The verification rerun added no duplicates.', 'success'],
-        'test_failed' => ['Needs review', 'Arcane Tech will review the test copy result.', 'action'],
+        'awaiting_start' => ['Waiting for operator approval', 'Google mailbox connected. Arcane Tech will start the migration.', 'success'],
+        'test_requested' => ['Queued', 'Arcane Tech approved the request. The migration will start shortly.', 'progress'],
+        'test_running' => ['Copy in progress', 'The migration is running.', 'progress'],
+        'test_succeeded' => ['Migration complete', 'The verification rerun added no duplicates.', 'success'],
+        'test_failed' => ['Needs review', 'Arcane Tech will review the migration result.', 'action'],
         default => ['Request received', 'Arcane Tech will review the request.', 'progress'],
     };
 @endphp

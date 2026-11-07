@@ -1,16 +1,36 @@
 @extends('migration-layout')
-@section('title', 'Migration invitation links')
+@section('title', 'Invitation links')
+@section('body-class', 'operator-ui')
 @section('content')
-<h1>{{ $name }}</h1>
-<h2>Invitation links</h2>
-<p>Copy the iframe URL into the assigned client’s SuiteDash page. Both URLs grant access to this test request and expire in seven days.</p>
-<label for="embed-url">SuiteDash iframe URL</label>
-<input id="embed-url" type="url" readonly value="{{ $embed }}">
-<p><button type="button" data-copy="embed-url">Copy iframe URL</button></p>
-<label for="invite-url">Direct invitation URL</label>
-<input id="invite-url" type="url" readonly value="{{ $invite }}">
-<p><button type="button" data-copy="invite-url">Copy direct URL</button></p>
-<p id="copy-status" role="status"></p>
+<div class="operator-flow">
+    <a class="back-link" href="{{ route('operator.index', absolute: false) }}">← Migrations</a>
+    <div class="page-heading">
+        <div>
+            <h1>{{ $name }}</h1>
+            <p>Share an invitation link so the recipient can authorize their mailbox.</p>
+        </div>
+    </div>
+    <section class="operator-card form-card" aria-labelledby="invitation-links">
+        <h2 id="invitation-links">Invitation links</h2>
+        <div class="form-field">
+            <label for="invite-url">Direct invitation URL</label>
+            <p class="field-hint">Send this link to the recipient.</p>
+            <div class="copy-field">
+                <input id="invite-url" type="url" readonly value="{{ $invite }}">
+                <button type="button" data-copy="invite-url">Copy direct URL</button>
+            </div>
+        </div>
+        <div class="form-field">
+            <label for="embed-url">SuiteDash iframe URL</label>
+            <p class="field-hint">Use this link in the portal’s iframe block.</p>
+            <div class="copy-field">
+                <input id="embed-url" type="url" readonly value="{{ $embed }}">
+                <button type="button" data-copy="embed-url">Copy iframe URL</button>
+            </div>
+        </div>
+        <p class="field-hint">Both links expire seven days after the invitation was created.</p>
+        <p id="copy-status" role="status"></p>
+    </section>
+</div>
 <script src="/operator-links.js" defer></script>
-<p><a href="{{ route('operator.index', absolute: false) }}">Back to migration operator</a></p>
 @endsection

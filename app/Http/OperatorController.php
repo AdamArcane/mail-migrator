@@ -3,11 +3,13 @@
 namespace App\Http;
 
 use App\Support\TestInvitation;
+use App\Support\TestJobScope;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 final class OperatorController
 {
@@ -29,12 +31,24 @@ final class OperatorController
         ]);
     }
 
+    public function newInvitation(Request $request): Response
+    {
+        $this->authorize($request);
+
+        return response()->view('operator-create', [
+            'enabled' => GoogleConsentController::enabled() && config('migrator.start_policy') === 'manual',
+        ]);
+    }
+
     public function create(Request $request): RedirectResponse
     {
         $this->authorize($request);
         abort_unless(GoogleConsentController::enabled() && config('migrator.start_policy') === 'manual', 409);
-        $input = $request->validate(['name' => ['required', 'string', 'max:120']]);
-        $invite = TestInvitation::issue('manual', true, $input['name']);
+        $input = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'provider' => ['required', 'string', Rule::in(['google'])],
+        ]);
+        $invite = TestInvitation::issue('manual', $input['provider'] === 'google', $input['name']);
 
         return new RedirectResponse(route('operator.links', ['id' => $invite['id']], false), 303);
     }
@@ -63,11 +77,13 @@ final class OperatorController
         $this->authorize($request);
         abort_unless(config('migrator.start_policy') === 'manual', 409);
         $now = now();
-        $updated = DB::table('migration_requests')->where('id', $id)
+        $eligible = DB::table('migration_requests')->where('id', $id)
             ->where('google_oauth', true)->where('start_policy', 'manual')
             ->where('status', 'awaiting_start')->where('expires_at', '>', $now)
-            ->whereNotNull('google_token')->where('google_token_expires_at', '>', $now->copy()->addMinutes(5))
-            ->update(['status' => 'test_requested', 'queued_at' => $now, 'updated_at' => $now]);
+            ->whereNotNull('google_token')->where('google_token_expires_at', '>', $now->copy()->addMinutes(5));
+        $scope = TestJobScope::decode($eligible->value('test_job_scope'));
+        abort_if($scope !== null && ! TestJobScope::approved($scope), 409, 'This mailbox or folder is no longer approved.');
+        $updated = $eligible->update(['status' => 'test_requested', 'queued_at' => $now, 'updated_at' => $now]);
         abort_unless($updated === 1, 409, 'This request needs fresh Google consent or has already started.');
 
         return new RedirectResponse(route('operator.index', absolute: false), 303);

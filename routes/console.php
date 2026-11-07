@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use App\Support\TestInvitation;
+use App\Support\TestJobScope;
 
 Artisan::command('migrator:invite {--google}', function (): int {
     $policy = config('migrator.start_policy');
@@ -162,3 +163,26 @@ Artisan::command('migrator:next-test', function (): void {
         $this->line($id);
     }
 })->purpose('Find the next explicitly requested manual Google test');
+
+Artisan::command('migrator:test-scope {id}', function (): int {
+    $job = DB::table('migration_requests')->where('id', $this->argument('id'))
+        ->where('start_policy', 'manual')
+        ->whereIn('status', ['awaiting_start', 'test_requested'])->where('expires_at', '>', now())
+        ->first(['test_job_scope']);
+    if ($job === null) {
+        $this->error('No eligible manual test request.');
+
+        return 1;
+    }
+
+    $scope = TestJobScope::decode($job->test_job_scope);
+    if ($scope !== null && ! TestJobScope::approved($scope)) {
+        $this->error('The configured mailbox or folder is no longer approved.');
+
+        return 1;
+    }
+
+    $this->line(json_encode($scope, JSON_THROW_ON_ERROR));
+
+    return 0;
+})->purpose('Read the immutable scope of an eligible Google test request');

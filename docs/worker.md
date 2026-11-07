@@ -47,3 +47,9 @@ Create a Google OAuth **Web application** client in the test project. Register t
 Issue an invitation with `sudo docker compose exec -u www-data app php artisan migrator:invite --google`. The invitee opens Google in a top-level tab and returns to the status page. Google must report the configured verified identity and grant the Gmail IMAP scope. Laravel stores only an encrypted, short-lived access token. Consent can be repeated before a claim if the token expires. No refresh token is used.
 
 Enter the destination password with `bash worker/enter-credentials`, then start the copy with `bash worker/run-test REQUEST_ID DESTINATION_DIR`. The runner consumes the source token once into a private temporary file and removes it during cleanup. The regular invitation and three-argument runner remain available for the existing Desktop test workflow. Google authorization never starts a copy automatically.
+
+## Invitation workflow
+
+Create an invitation in the operator UI with a name and source provider. Google is the only enabled provider. The invitee accepts by authorizing the configured staging Google mailbox. After consent, an operator can manually start the copy. New requests use the existing VM test mailbox pair and `Arcane-IMAP-Test`. Share the direct URL, or put the optional iframe URL in the client’s SuiteDash embed.
+
+Earlier scoped test requests keep the mailbox and folder settings they were issued with.
