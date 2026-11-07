@@ -50,6 +50,6 @@ Enter the destination password with `bash worker/enter-credentials`, then start 
 
 ## Invitation workflow
 
-Create an invitation in the operator UI with a name and source provider. Google is the only enabled provider. The invitee accepts by authorizing the configured staging Google mailbox. After consent, an operator can manually start the copy. New requests use the existing VM test mailbox pair and `Arcane-IMAP-Test`. Share the direct URL, or put the optional iframe URL in the client’s SuiteDash embed.
+Create an invitation with a name and source provider. Share the direct URL, or put the optional iframe URL in the client’s SuiteDash embed. After the invitee authorizes the staging Google mailbox, open **Set up migration**, check the connected source, select a destination and up to five folders, and click **Start migration**. The worker uses the saved scope for that queued attempt and checks folder visibility before copying. Requests authorized before the setup page was added need to reconnect Google before starting.
 
-Earlier scoped test requests keep the mailbox and folder settings they were issued with.
+The setup page lists the destinations and folders from `MIGRATOR_TEST_DESTINATIONS` and `MIGRATOR_TEST_FOLDERS`. For each destination, provision a private saved password on the VM before adding it to the allowlist. The original host and login in `worker/mailboxes.local` use `~/.config/arcane-imap-worker/destination`. Other approved pairs use a filename beginning with `destination-` followed by the SHA-256 hex digest of the exact IMAP hostname, a newline, and the login (no trailing newline). Use mode `0600` and worker ownership. The web app never reads these files.

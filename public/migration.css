@@ -76,7 +76,49 @@ body.operator-ui { background: #f5f6f8; padding: clamp(12px, 3.5vw, 44px); color
 .form-field label, .form-field select { margin: 0; }
 .form-field input, .form-field select { border: 1px solid #aab3bf; border-radius: 7px; background: #fff; padding: 9px 11px; }
 .form-field select { margin-top: 4px; }
+.folder-options { border: 1px solid #aab3bf; border-radius: 7px; padding: 8px 12px 12px; min-width: 0; }
+.folder-options label { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.folder-options input[type="checkbox"] { width: auto; margin: 0; }
 .field-hint, .field-error { margin: 4px 0; }
 .field-error { color: #852638; }
 .copy-field input { flex: 1 1 15rem; width: auto; min-width: 0; margin: 0; }
 #copy-status { min-height: 1.5em; margin-bottom: 0; color: #1e5438; }
+
+@media (max-width: 700px) {
+    .operator-ui { overflow-wrap: anywhere; }
+    .operator-ui .page-heading { margin: 20px 0 16px; }
+    .operator-ui .page-heading > .button { width: 100%; text-align: center; }
+    .operator-ui .card-heading { padding: 12px 16px; }
+    .requests-table, .requests-table tbody, .requests-table tbody tr,
+    .requests-table td { display: block; }
+    .requests-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+    .requests-table tbody tr { padding: 12px 16px; border-top: 1px solid #dde1e8; }
+    .operator-ui .requests-table td { border: 0; padding: 4px 0; }
+    .operator-ui .requests-table td:has(.no-results) { padding: 0; }
+    .requests-table .no-results { display: none; }
+    .operator-ui .row-actions { margin-top: 4px; }
+    .operator-ui button, .operator-ui .button, .operator-ui .back-link,
+    .operator-ui .form-actions a {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        max-width: 100%;
+        white-space: normal;
+    }
+    .operator-ui .row-actions form { max-width: 100%; }
+    .operator-ui .form-field input:not([type="checkbox"]), .operator-ui .form-field select {
+        min-height: 44px;
+    }
+    .folder-options label { min-height: 44px; }
+    .folder-options input[type="checkbox"] { flex: none; width: 20px; height: 20px; }
+    .operator-ui .copy-field { display: grid; grid-template-columns: minmax(0, 1fr); }
+    .copy-field input { width: 100%; }
+    .operator-ui .form-actions button { width: 100%; }
+}

@@ -11,7 +11,7 @@ final class EmbeddedInvitationController
     {
         $job = DB::table('migration_requests')->where('invitation_hash', hash('sha256', $token))
             ->where('google_oauth', true)->where('expires_at', '>', now())
-            ->first(['status', 'google_token_expires_at']);
+            ->first(['status', 'google_token_expires_at', 'google_authorized_email']);
         abort_if($job === null, 404);
 
         return response()->view('embed', [

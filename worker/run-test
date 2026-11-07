@@ -94,6 +94,7 @@ run=$(mktemp -d /run/arcane-imap-secrets/relay.XXXXXXXX)
 name="arcane-imap-test-${run##*.}"
 pids=()
 claimed=false
+failure=interrupted
 artisan() {
     sudo -n docker compose exec -T -u www-data app php artisan migrator:imap-test "$request_id" "$@"
 }
@@ -102,7 +103,7 @@ cleanup() {
     for pid in "${pids[@]}"; do kill -- "-$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done
     rm -rf -- "$run"
     if [[ "$claimed" == true ]]; then
-        artisan failed </dev/null || true
+        artisan failed --reason="$failure" </dev/null || true
     fi
 }
 trap cleanup EXIT
@@ -126,6 +127,7 @@ run_phase() {
     local phase=$1
     shift
     local logfile="$run/$phase.log" rc=0
+    failure="${phase}_failed"
     timeout 180 sudo -n docker run --rm --name "$name" --init --network none --read-only --cap-drop ALL \
         --security-opt no-new-privileges --user "$uid:$gid" --pids-limit 48 \
         --memory 384m --cpus 1 --log-driver none \
@@ -159,7 +161,12 @@ run_phase() {
     fi
     if [[ "$phase" != login ]]; then
         grep -E '^(Folders synced +: [0-9]+/[0-9]+ synced|Messages (transferred|skipped|deleted on host[12]|found duplicate on host[12]|found in host[12] not in host[12]) +: [0-9]+|Final difference host2 - host1 +: [-0-9]+ messages)' "$logfile"
-        grep -Eq "^Folders synced +: ${#folders[@]}/${#folders[@]} synced" "$logfile"
+        if ! grep -Eq "^Folders synced +: ${#folders[@]}/${#folders[@]} synced" "$logfile"; then
+            if [[ "$phase" == preview ]] && grep -Eq '^Folders synced +: [0-9]+/[0-9]+ synced' "$logfile"; then
+                failure=folder_missing
+            fi
+            return 1
+        fi
     fi
 }
 if [[ -n "$s" ]]; then
@@ -168,7 +175,8 @@ if [[ -n "$s" ]]; then
     source_token="$s/source.oauth-token"
 else
     source_token="$run/source-token"
-    if ! artisan "${ARCANE_CLAIM_ACTION:-claim-google}" </dev/null >"$source_token"; then
+    scope_hash=$(printf '%s' "$scope" | sha256sum | cut -d ' ' -f1)
+    if ! artisan "${ARCANE_CLAIM_ACTION:-claim-google}" --scope-hash="$scope_hash" </dev/null >"$source_token"; then
         echo 'Could not start the Google test. Confirm browser consent is fresh and the request is awaiting operator approval.' >&2
         exit 1
     fi
@@ -188,7 +196,7 @@ counts=(--copied="$copied" --skipped="$skipped" --rerun-copied="$rerun_copied")
 if [[ "$rerun_copied" != 0 ]] \
     || ! grep -Eq '^Messages found in host1 not in host2 +: 0 messages' "$run/rerun.log" \
     || ! grep -Eq '^Final difference host2 - host1 +: 0 messages' "$run/rerun.log"; then
-    artisan failed "${counts[@]}" </dev/null
+    artisan failed --reason=verification_failed "${counts[@]}" </dev/null
     claimed=false
     echo 'Rerun did not verify a duplicate-free copy.' >&2
     exit 1

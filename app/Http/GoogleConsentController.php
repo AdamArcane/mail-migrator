@@ -29,8 +29,8 @@ final class GoogleConsentController
         $job = $this->eligible($id)->first(['test_job_scope']);
         abort_if($job === null, 404);
         $scope = TestJobScope::decode($job->test_job_scope);
-        abort_if($scope !== null && ! TestJobScope::approved($scope), 409);
         $email = $scope['source'] ?? config('google-oauth.test_email');
+        abort_unless(in_array($email, TestJobScope::sources(), true), 409);
         $state = bin2hex(random_bytes(32));
         $verifier = bin2hex(random_bytes(32));
         $updated = $this->eligible($id)->update(['google_state_hash' => hash('sha256', $state)]);
@@ -100,6 +100,7 @@ final class GoogleConsentController
             'google_state_hash' => null,
             'status' => 'awaiting_start',
             'authorized_at' => $now,
+            'google_authorized_email' => $token['email'],
             'google_token' => Crypt::encryptString($token['access_token']),
             'google_token_expires_at' => $now->copy()->addSeconds(min($token['expires_in'], 3600) - 30),
             'updated_at' => $now,
@@ -139,7 +140,8 @@ final class GoogleConsentController
 
         return $identity->successful() && $identity->json('email_verified') === true
             && is_string($email) && strcasecmp($email, $expectedEmail) === 0
-            ? $token : null;
+            ? ['email' => $expectedEmail, 'access_token' => $token['access_token'], 'expires_in' => $token['expires_in']]
+            : null;
     }
 
     private function callbackUrl(): string

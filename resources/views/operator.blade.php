@@ -11,22 +11,25 @@
         <a class="button" href="{{ route('operator.new', absolute: false) }}">Create invitation</a>
     @endif
 </div>
+@if (session('operator_notice'))
+    <p class="notice notice-success" role="status">{{ session('operator_notice') }}</p>
+@endif
 <section class="operator-card" aria-labelledby="requests-heading">
 <div class="card-heading">
     <h2 id="requests-heading">Recent requests</h2>
     <span class="live-label">Updates automatically</span>
 </div>
 <div class="table-wrap">
-<table>
-    <thead><tr><th>Migration</th><th>Status</th><th>Results</th><th>Actions</th></tr></thead>
-    <tbody id="operator-requests">
+<table class="requests-table" role="table" aria-labelledby="requests-heading">
+    <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Migration</th><th role="columnheader" scope="col">Status</th><th role="columnheader" scope="col">Results</th><th role="columnheader" scope="col">Actions</th></tr></thead>
+    <tbody id="operator-requests" role="rowgroup">
     @forelse ($jobs as $job)
         @php
             $active = \Illuminate\Support\Carbon::parse($job->expires_at)->isFuture();
-            $fresh = $job->google_token_expires_at && \Illuminate\Support\Carbon::parse($job->google_token_expires_at)->gt(now()->addMinutes(5));
+            $fresh = $job->google_authorized_email && $job->google_token_expires_at && \Illuminate\Support\Carbon::parse($job->google_token_expires_at)->gt(now()->addMinutes(5));
             [$label, $tone] = ! $active ? ['Expired or revoked', 'neutral'] : match ($job->status) {
                 'awaiting_authorization' => ['Awaiting authorization', 'neutral'],
-                'awaiting_start' => $fresh ? ['Ready to start', 'ready'] : ['Authorization needed', 'attention'],
+                'awaiting_start' => $fresh ? ['Ready for setup', 'ready'] : ['Authorization needed', 'attention'],
                 'test_requested' => ['Queued', 'progress'],
                 'test_running' => ['In progress', 'progress'],
                 'test_succeeded' => ['Complete', 'ready'],
@@ -34,13 +37,13 @@
                 default => ['Pending', 'neutral'],
             };
         @endphp
-        <tr>
-            <td>
+        <tr role="row">
+            <td role="cell">
                 <strong class="request-name">{{ $job->name ?: 'Unnamed migration' }}</strong>
                 <code class="request-id">{{ $job->id }}</code>
             </td>
-            <td><span class="status-pill status-pill--{{ $tone }}">{{ $label }}</span></td>
-            <td>
+            <td role="cell"><span class="status-pill status-pill--{{ $tone }}">{{ $label }}</span></td>
+            <td role="cell">
                 @if ($job->test_rerun_copied !== null)
                     <div>{{ number_format($job->test_messages_copied) }} copied · {{ number_format($job->test_messages_skipped) }} skipped</div>
                     @if ($job->status === 'test_succeeded')
@@ -50,24 +53,32 @@
                     @endif
                 @elseif ($job->status === 'test_succeeded')
                     Counts unavailable
-                @else
-                    —
+                @endif
+                @if ($job->status === 'test_failed')
+                    <p class="field-hint">{{ (\App\Support\TestFailure::tryFrom($job->test_failure_reason ?? '') ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
+                @elseif ($job->test_rerun_copied === null && $job->status !== 'test_succeeded')
+                    <span class="no-results">—</span>
                 @endif
             </td>
-            <td><div class="row-actions">
+            <td role="cell"><div class="row-actions">
                 @if ($active && $job->has_operator_links)
                     <a class="button button-secondary" href="{{ route('operator.links', ['id' => $job->id], false) }}">View links</a>
                 @endif
                 @if ($enabled && $active && $job->status === 'awaiting_start' && $fresh)
-                    <form method="post" action="{{ route('operator.start', ['id' => $job->id], false) }}">
+                    <a class="button" href="{{ route('operator.setup', ['id' => $job->id], false) }}">Set up migration</a>
+                @else
+                    <a class="button button-secondary" href="{{ route('operator.setup', ['id' => $job->id], false) }}">View details</a>
+                @endif
+                @if ($enabled && $active && $job->status === 'test_failed')
+                    <form method="post" action="{{ route('operator.reauthorize', ['id' => $job->id], false) }}">
                         @csrf
-                        <button type="submit">Start migration</button>
+                        <button type="submit">Request fresh authorization</button>
                     </form>
                 @endif
             </div></td>
         </tr>
     @empty
-        <tr><td colspan="4">No migrations yet. Create an invitation to get started.</td></tr>
+        <tr role="row"><td role="cell" colspan="4">No migrations yet. Create an invitation to get started.</td></tr>
     @endforelse
     </tbody>
 </table>

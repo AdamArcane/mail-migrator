@@ -4,6 +4,7 @@ use App\Http\GoogleConsentController;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use App\Support\TestFailure;
 use App\Support\TestInvitation;
 use App\Support\TestJobScope;
 
@@ -78,7 +79,7 @@ Artisan::command('migrator:revoke {id}', function (): int {
     return 0;
 })->purpose('Revoke a test invitation and status access');
 
-Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--rerun-copied=}', function (): int {
+Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--rerun-copied=} {--reason=} {--scope-hash=}', function (): int {
     $now = now();
     $request = DB::table('migration_requests')
         ->where('id', $this->argument('id'))
@@ -89,13 +90,29 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
         $claim = $request->where('google_oauth', true)
             ->where('status', $action === 'claim-google' ? 'awaiting_start' : 'test_requested')->where('expires_at', '>', $now)
             ->where('google_token_expires_at', '>', $now->copy()->addMinutes(5));
-        $encrypted = $claim->value('google_token');
+        if ($action === 'claim-google') {
+            // The direct runner is reserved for legacy CLI invitations.
+            $claim->whereNull('operator_invitation_token')->whereNull('test_job_scope');
+        }
+        $job = $claim->first(['google_token', 'test_job_scope']);
+        $encrypted = $job->google_token ?? null;
         if ($encrypted === null) {
             $this->error('An eligible Google test request needs fresh browser consent.');
 
             return 1;
         }
 
+        if ($action === 'claim-queued-google') {
+            $scope = TestJobScope::decode($job->test_job_scope);
+            $expected = hash('sha256', json_encode($scope, JSON_THROW_ON_ERROR));
+            if (! hash_equals($expected, (string) $this->option('scope-hash'))
+                || ($scope !== null && ! TestJobScope::approved($scope))) {
+                $this->error('The queued test scope changed or is no longer approved.');
+
+                return 1;
+            }
+            $claim->where('test_job_scope', $job->test_job_scope);
+        }
         $token = Crypt::decryptString($encrypted);
         $updated = $claim->where('google_token', $encrypted)->update([
             'status' => 'test_running',
@@ -115,7 +132,18 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             ->where('expires_at', '>', $now)
             ->update(['status' => 'test_running', 'queued_at' => $now, 'updated_at' => $now]);
     } elseif (in_array($action, ['succeeded', 'failed'], true)) {
-        $result = ['status' => 'test_'.$action, 'updated_at' => $now];
+        $reason = $this->option('reason');
+        if ($reason !== null && ($action !== 'failed' || TestFailure::tryFrom($reason) === null)) {
+            $this->error('Invalid worker failure reason.');
+
+            return 1;
+        }
+
+        $result = [
+            'status' => 'test_'.$action,
+            'test_failure_reason' => $reason ?? ($action === 'failed' ? TestFailure::Interrupted->value : null),
+            'updated_at' => $now,
+        ];
         $counts = [$this->option('copied'), $this->option('skipped'), $this->option('rerun-copied')];
         if ($counts !== [null, null, null]) {
             if (($action === 'succeeded' && $counts[2] !== '0')

@@ -1,5 +1,5 @@
 @php
-    $fresh = $job->google_token_expires_at
+    $fresh = $job->google_authorized_email && $job->google_token_expires_at
         && \Illuminate\Support\Carbon::parse($job->google_token_expires_at)->gt(now()->addMinutes(5));
 @endphp
 
@@ -13,7 +13,7 @@
     @if ($job->status === 'awaiting_start')
         <section class="notice notice-action" aria-labelledby="google-status">
             <h2 id="google-status">Reconnect your Google mailbox</h2>
-            <p>The authorization expired or is about to expire. Reconnect so the operator can start the migration.</p>
+            <p>Reconnect to confirm your Google mailbox so the operator can start the migration.</p>
         </section>
     @else
         <h2>Connect your Google mailbox</h2>
