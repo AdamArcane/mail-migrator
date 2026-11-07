@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Support\GoogleImapFolders;
 use App\Support\TestInvitation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\TestCase;
@@ -96,13 +97,48 @@ final class ClientMigrationTest extends TestCase
         $this->assertDatabaseCount('migration_requests', 0);
     }
 
+    public function test_expired_attempt_is_recovered_and_late_results_cannot_finish_a_retry(): void
+    {
+        $job = $this->invite('manual');
+        $this->get($job->link);
+        $this->post('/migration/'.$job->id.'/mock/google');
+        $old = 'aaaaaaaa-1111-4111-8111-111111111111';
+        $new = 'bbbbbbbb-1111-4111-8111-111111111111';
+        $command = fn ($action, $attempt) => $this->artisan('migrator:imap-test', [
+            'id' => $job->id, 'action' => $action, '--attempt' => $attempt,
+        ]);
+        $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim'])->assertExitCode(1);
+        $command('claim', $old)->assertExitCode(0);
+        $command('claim', $new)->assertExitCode(1);
+        $this->artisan('migrator:recover-tests')->assertExitCode(0);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'test_running']);
+        $command('succeeded', $new)->assertExitCode(1);
+        $this->travel(21)->minutes();
+        $command('check', $old)->assertExitCode(1);
+        $command('succeeded', $old)->assertExitCode(1);
+        $this->artisan('migrator:next-test')->assertExitCode(0);
+        $this->assertDatabaseHas('migration_attempts', ['id' => $old, 'status' => 'failed', 'failure_reason' => 'interrupted']);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'test_failed']);
+        $command('claim', $new)->assertExitCode(1);
+        // Simulate a new operator-approved attempt after reauthorization.
+        DB::table('migration_requests')->where('id', $job->id)->update(['status' => 'awaiting_start']);
+        $command('claim', $old)->assertExitCode(1);
+        $command('claim', $new)->assertExitCode(0);
+        $command('failed', $old)->assertExitCode(1);
+        $command('succeeded', $old)->assertExitCode(1);
+        $command('succeeded', $new)->assertExitCode(0);
+        $this->artisan('migrator:recover-tests')->assertExitCode(0);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'test_succeeded']);
+        $this->assertDatabaseCount('migration_attempts', 2);
+    }
+
     public function test_manual_worker_claim_is_exclusive_and_status_is_visible(): void
     {
         $job = $this->invite('manual');
         $status = '/migration/'.$job->id;
         $transition = fn (string $action) => $this->artisan('migrator:imap-test', [
             'id' => $job->id,
-            'action' => $action,
+            '--attempt' => $job->id, 'action' => $action,
         ]);
 
         $transition('claim')->assertExitCode(1);
@@ -121,14 +157,14 @@ final class ClientMigrationTest extends TestCase
         $auto = $this->invite('automatic');
         $this->get($auto->link)->assertStatus(303);
         $this->post('/migration/'.$auto->id.'/mock/google')->assertStatus(303);
-        $this->artisan('migrator:imap-test', ['id' => $auto->id, 'action' => 'claim'])->assertExitCode(1);
+        $this->artisan('migrator:imap-test', ['id' => $auto->id, '--attempt' => $auto->id, 'action' => 'claim'])->assertExitCode(1);
 
         $manual = $this->invite('manual');
         $this->get($manual->link)->assertStatus(303);
         $status = '/migration/'.$manual->id;
         $this->post($status.'/mock/google')->assertStatus(303);
-        $this->artisan('migrator:imap-test', ['id' => $manual->id, 'action' => 'claim'])->assertExitCode(0);
-        $this->artisan('migrator:imap-test', ['id' => $manual->id, 'action' => 'failed'])->assertExitCode(0);
+        $this->artisan('migrator:imap-test', ['id' => $manual->id, '--attempt' => $manual->id, 'action' => 'claim'])->assertExitCode(0);
+        $this->artisan('migrator:imap-test', ['id' => $manual->id, '--attempt' => $manual->id, 'action' => 'failed'])->assertExitCode(0);
         $this->get($status)->assertOk()->assertSee('Migration needs review');
     }
 
@@ -179,11 +215,11 @@ final class ClientMigrationTest extends TestCase
         $this->assertSame('fixture-token', Crypt::decryptString($encrypted));
 
         $this->artisan('migrator:start', ['id' => $job->id])->assertExitCode(1);
-        $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim'])->assertExitCode(1);
-        $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim-google'])
+        $this->artisan('migrator:imap-test', ['id' => $job->id, '--attempt' => $job->id, 'action' => 'claim'])->assertExitCode(1);
+        $this->artisan('migrator:imap-test', ['id' => $job->id, '--attempt' => $job->id, 'action' => 'claim-google'])
             ->expectsOutput('fixture-token')->assertExitCode(0);
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'test_running', 'google_token' => null]);
-        $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim-google'])->assertExitCode(1);
+        $this->artisan('migrator:imap-test', ['id' => $job->id, '--attempt' => $job->id, 'action' => 'claim-google'])->assertExitCode(1);
     }
 
     public function test_google_browser_consent_rejects_a_different_google_account(): void
@@ -225,6 +261,8 @@ final class ClientMigrationTest extends TestCase
         $this->get('/operator')->assertForbidden();
         $this->get('/operator', ['Tailscale-User-Login' => 'other@example.com'])->assertForbidden();
         $headers = ['Tailscale-User-Login' => 'operator@example.com'];
+        $this->get('/operator/destinations')->assertForbidden();
+        $this->post('/operator/destinations', ['host' => 'mx.example.com'])->assertForbidden();
         $this->get('/operator', $headers)->assertOk()->assertSee('Create invitation')->assertDontSee('migration-name');
         $this->get('/operator/invitations/new')->assertForbidden();
         $this->get('/operator/invitations/new', $headers)->assertOk()
@@ -254,7 +292,7 @@ final class ClientMigrationTest extends TestCase
             'google_token' => Crypt::encryptString('fixture-token'),
             'google_token_expires_at' => now()->addHour(),
         ]);
-        $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim-queued-google'])->assertExitCode(1);
+        $this->artisan('migrator:imap-test', ['id' => $job->id, '--attempt' => $job->id, 'action' => 'claim-queued-google'])->assertExitCode(1);
         $this->post($start)->assertForbidden();
         $selection = ['destination' => 'destination@example.com', 'folders' => ['Arcane-IMAP-Test']];
         $this->post($start, $selection, $headers)->assertStatus(303);
@@ -263,14 +301,15 @@ final class ClientMigrationTest extends TestCase
         $this->artisan('migrator:next-test')->expectsOutput($job->id)->assertExitCode(0);
         $scope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
         $this->artisan('migrator:imap-test', [
-            'id' => $job->id, 'action' => 'claim-queued-google', '--scope-hash' => hash('sha256', $scope),
+            'id' => $job->id, '--attempt' => $job->id, 'action' => 'claim-queued-google', '--scope-hash' => hash('sha256', $scope),
         ])
             ->expectsOutput('fixture-token')->assertExitCode(0);
         $this->get($embed)->assertSee('Copy in progress');
 
-        $result = ['id' => $job->id, 'action' => 'succeeded', '--copied' => '1', '--skipped' => '7'];
+        $result = ['id' => $job->id, '--attempt' => $job->id, 'action' => 'succeeded', '--copied' => '1', '--skipped' => '7'];
         $this->artisan('migrator:imap-test', $result + ['--rerun-copied' => '1'])->assertExitCode(1);
         $this->artisan('migrator:imap-test', $result + ['--rerun-copied' => '0'])->assertExitCode(0);
+        $this->get('/operator/requests/'.$job->id, $headers)->assertOk()->assertSee('Attempt history')->assertSee('Succeeded');
         $this->get('/operator', $headers)->assertSee('1 copied · 7 skipped')
             ->assertSee('Rerun added no duplicates (0 copied)');
     }
@@ -311,12 +350,15 @@ final class ClientMigrationTest extends TestCase
             $this->get('/operator', $headers)->assertSee('Set up migration');
             $this->get($setup, $headers)->assertOk()->assertSee('test@example.com')->assertSee('Destination mailbox')
                 ->assertSee('Arcane-IMAP-Test-2')->assertSee('Start migration')->assertDontSee('first-token')->assertDontSee('second-token');
-            $this->artisan('migrator:imap-test', ['id' => $id, 'action' => 'claim-google'])->assertExitCode(1);
+            $this->artisan('migrator:imap-test', ['id' => $id, '--attempt' => $id, 'action' => 'claim-google'])->assertExitCode(1);
             $this->post($setup.'/start', [], $headers)->assertSessionHasErrors(['destination', 'folders']);
             $this->post($setup.'/start', ['destination' => 'unapproved@example.com', 'folders' => ['Inbox']], $headers)
                 ->assertSessionHasErrors(['destination', 'folders.0']);
             $this->assertDatabaseHas('migration_requests', ['id' => $id, 'status' => 'awaiting_start', 'test_job_scope' => null]);
-            $this->post($setup.'/start', $input + ['source' => 'tampered@example.com', 'destination_host' => 'unapproved.example.com'], $headers)
+            $this->post($setup.'/start', $input + [
+                'source' => 'tampered@example.com',
+                'destination_host' => 'unapproved.example.com',
+            ], $headers)
                 ->assertStatus(303)->assertHeader('Location', $setup);
             $this->post($setup.'/start', $first, $headers)->assertConflict();
             $this->get($setup, $headers)->assertOk()->assertSee('Queued')->assertSee($input['destination'])->assertDontSee('Start migration');
@@ -331,11 +373,65 @@ final class ClientMigrationTest extends TestCase
                 'folders' => $input['folders'],
             ];
             $this->artisan('migrator:test-scope', ['id' => $id])->expectsOutput(json_encode($scope))->assertExitCode(0);
-            $claim = ['id' => $id, 'action' => 'claim-queued-google'];
+            $claim = ['id' => $id, '--attempt' => $id, 'action' => 'claim-queued-google'];
             $this->artisan('migrator:imap-test', $claim + ['--scope-hash' => hash('sha256', 'null')])->assertExitCode(1);
             $this->artisan('migrator:imap-test', $claim + ['--scope-hash' => hash('sha256', json_encode($scope))])
                 ->expectsOutput($input === $first ? 'first-token' : 'second-token')->assertExitCode(0);
         }
+    }
+
+    public function test_operator_can_save_or_use_browser_destinations_for_one_migration(): void
+    {
+        $this->configureGoogle();
+        config(['migrator.operator_login' => 'operator@example.com']);
+        $headers = ['Tailscale-User-Login' => 'operator@example.com'];
+        $manager = '/operator/destinations';
+        $password = 'fixture <pass> & symbols';
+        $destination = ['host' => 'mail.example.net', 'login' => 'new-user', 'password' => $password];
+
+        $this->post($manager, ['host' => '127.0.0.1'] + $destination, $headers)
+            ->assertSessionHasErrors('host')->assertSessionMissing('_old_input.password');
+        $this->post($manager, $destination, $headers)->assertStatus(303);
+        $saved = DB::table('saved_destinations')->where('login', 'new-user')->first();
+        $this->assertNotSame($password, $saved->encrypted_password);
+        $this->assertSame($password, Crypt::decryptString($saved->encrypted_password));
+        $this->get($manager, $headers)->assertOk()->assertSee('mail.example.net')->assertDontSee($password);
+
+        $temporary = ['host' => 'temporary.example.net', 'login' => 'one-time-user', 'password' => $password];
+        $inline = ['host' => 'saved.example.net', 'login' => 'inline-user', 'password' => $password];
+        foreach ([
+            ['destination' => 'saved:'.$saved->id],
+            ['destination' => 'new'] + $temporary,
+            ['destination' => 'new', 'save_destination' => '1'] + $inline,
+        ] as $selection) {
+            $job = $this->invite('manual', true);
+            DB::table('migration_requests')->where('id', $job->id)->update([
+                'status' => 'awaiting_start',
+                'google_authorized_email' => 'test@example.com',
+                'google_token' => Crypt::encryptString('fixture-token'),
+                'google_token_expires_at' => now()->addHour(),
+            ]);
+            $setup = '/operator/requests/'.$job->id;
+            $this->get($setup, $headers)->assertOk()->assertSee('Add a new destination')->assertDontSee($password);
+            $this->post($setup.'/start', $selection + ['folders' => ['Arcane-IMAP-Test']], $headers)->assertStatus(303);
+            $queued = DB::table('migration_requests')->where('id', $job->id)->first();
+            $scope = json_decode($queued->test_job_scope, true, flags: JSON_THROW_ON_ERROR);
+            $this->assertTrue($scope['managed_destination']);
+            $this->assertSame($selection['host'] ?? $destination['host'], $scope['destination_host']);
+            $this->assertSame($password, Crypt::decryptString($queued->destination_password));
+
+            $this->withoutMockingConsoleOutput();
+            $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('migrator:imap-test', [
+                'id' => $job->id, '--attempt' => $job->id, 'action' => 'claim-queued-google', '--scope-hash' => hash('sha256', $queued->test_job_scope),
+            ]));
+            $this->assertSame("fixture-token\n".$password."\n", \Illuminate\Support\Facades\Artisan::output());
+            $this->mockConsoleOutput = true;
+            $this->assertDatabaseHas('migration_requests', [
+                'id' => $job->id, 'status' => 'test_running', 'destination_password' => null,
+            ]);
+        }
+        $this->assertDatabaseMissing('saved_destinations', ['login' => 'one-time-user']);
+        $this->assertDatabaseHas('saved_destinations', ['login' => 'inline-user', 'host' => 'saved.example.net']);
     }
 
     public function test_operator_can_recover_failed_google_request_without_starting_it(): void
@@ -345,7 +441,8 @@ final class ClientMigrationTest extends TestCase
         $headers = ['Tailscale-User-Login' => 'operator@example.com'];
         $job = $this->invite('manual', true);
         DB::table('migration_requests')->where('id', $job->id)->update(['status' => 'test_running']);
-        $result = ['id' => $job->id, 'action' => 'failed'];
+        \App\Support\MigrationAttempt::record($job->id, $job->id);
+        $result = ['id' => $job->id, '--attempt' => $job->id, 'action' => 'failed'];
         $this->artisan('migrator:imap-test', $result + ['--reason' => 'raw worker output'])->assertExitCode(1);
         $this->artisan('migrator:imap-test', $result + ['--reason' => 'folder_missing'])->assertExitCode(0);
         $this->get('/operator', $headers)->assertSee('A selected source folder was not visible over IMAP')
@@ -363,6 +460,80 @@ final class ClientMigrationTest extends TestCase
         $this->get('/migration/'.$job->id)->assertSee('Connect your Google mailbox');
     }
 
+    public function test_setup_lists_the_discovered_hierarchy_and_refreshes_without_queuing(): void
+    {
+        $this->configureGoogle();
+        config(['migrator.operator_login' => 'operator@example.com']);
+        $headers = ['Tailscale-User-Login' => 'operator@example.com'];
+        $job = $this->invite('manual', true);
+        $setup = '/operator/requests/'.$job->id;
+        DB::table('migration_requests')->where('id', $job->id)->update([
+            'status' => 'awaiting_start',
+            'google_authorized_email' => 'test@example.com',
+            'google_token' => Crypt::encryptString('fixture-token'),
+            'google_token_expires_at' => now()->addHour(),
+            'source_folders' => '["Arcane-IMAP-Test"]',
+        ]);
+
+        $path = 'Projects/2026, Q4 ';
+        $archive = 'Projects/Archive ';
+        $imap = \Mockery::mock(GoogleImapFolders::class);
+        $imap->shouldReceive('discover')->twice()->with('test@example.com', 'fixture-token')
+            ->andReturn([
+                $this->mailbox('[Gmail]/All Mail'),
+                $this->mailbox('Projects', false),
+                $this->mailbox($path),
+            ], [$this->mailbox($archive)]);
+        $this->app->instance(GoogleImapFolders::class, $imap);
+        $this->get($setup)->assertForbidden();
+        $this->get($setup, $headers)->assertOk()->assertSee('All Mail')->assertSee('value="'.$path.'"', false)
+            ->assertSeeInOrder(['folder-group">Projects</span>', '<ul class="source-folder-tree"', 'value="'.$path.'"'], false)
+            ->assertDontSee('value="Projects"', false)->assertDontSee('Arcane-IMAP-Test');
+        $this->post($setup.'/start', [
+            'destination' => 'destination@example.com', 'folders' => ['Projects'],
+        ], $headers)->assertSessionHasErrors('folders.0');
+        $this->get($setup.'?refresh_folders=1', $headers)->assertOk()->assertSee('value="'.$archive.'"', false)
+            ->assertDontSee('value="'.$path.'"', false);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'awaiting_start']);
+        $this->post($setup.'/start', [
+            'destination' => 'destination@example.com', 'folders' => [$archive],
+        ], $headers)->assertStatus(303);
+        $scope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
+        $this->assertSame([$archive], json_decode($scope, true, flags: JSON_THROW_ON_ERROR)['folders']);
+    }
+
+    public function test_google_imap_discovery_keeps_paths_delimiters_and_selectability(): void
+    {
+        $this->configureGoogle();
+        [$client, $server] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        fwrite($server, "* OK Google IMAP ready\r\nA1 OK Authenticated\r\n"
+            ."* LIST (\\Noselect) \"/\" \"[Gmail]\"\r\n"
+            ."* LIST (\\HasNoChildren) \"/\" {16}\r\nArcane-IMAP-Test\r\n"
+            ."* LIST () \"/\" \"[Gmail]/All Mail\"\r\n"
+            ."* LIST () NIL \"One \\\"quoted\\\" name\"\r\nA2 OK List completed\r\n");
+        $imap = new class($client) extends GoogleImapFolders
+        {
+            public function __construct(private mixed $socket) {}
+
+            protected function connect()
+            {
+                return $this->socket;
+            }
+        };
+        try {
+            $this->assertSame([
+                $this->mailbox('[Gmail]', false),
+                $this->mailbox('Arcane-IMAP-Test'),
+                $this->mailbox('[Gmail]/All Mail'),
+                ['name' => 'One "quoted" name', 'delimiter' => null, 'selectable' => true],
+            ], $imap->discover('test@example.com', 'fixture-token'));
+            $this->assertSame('A1 AUTHENTICATE XOAUTH2 '.base64_encode("user=test@example.com\x01auth=Bearer fixture-token\x01\x01")
+                ."\r\n".'A2 LIST "" "*"'."\r\n", stream_get_contents($server));
+        } finally {
+            fclose($server);
+        }
+    }
+
     private function configureGoogle(): void
     {
         config([
@@ -371,8 +542,14 @@ final class ClientMigrationTest extends TestCase
             'google-oauth.client_secret' => 'fixture-secret',
             'google-oauth.test_email' => 'test@example.com',
             'migrator.test_destinations' => '{"destination@example.com":"mx.example.com","second-destination@example.com":"mx2.example.com"}',
-            'migrator.test_folders' => 'Arcane-IMAP-Test,Arcane-IMAP-Test-2',
         ]);
+        $this->mock(GoogleImapFolders::class)->shouldReceive('discover')
+            ->andReturn([$this->mailbox('Arcane-IMAP-Test'), $this->mailbox('Arcane-IMAP-Test-2')])->byDefault();
+    }
+
+    private function mailbox(string $name, bool $selectable = true): array
+    {
+        return ['name' => $name, 'delimiter' => '/', 'selectable' => $selectable];
     }
 
     private function invite(string $policy, bool $google = false): object

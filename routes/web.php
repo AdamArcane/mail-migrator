@@ -4,6 +4,7 @@ use App\Http\ClientMigrationController;
 use App\Http\GoogleConsentController;
 use App\Http\EmbeddedInvitationController;
 use App\Http\OperatorController;
+use App\Http\AdminSettingsController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/invite/{token}', [ClientMigrationController::class, 'invite'])
@@ -27,6 +28,12 @@ Route::get('/embed/{token}', EmbeddedInvitationController::class)
     ->where('token', '[a-f0-9]{64}')->name('invite.embed');
 
 Route::get('/operator', [OperatorController::class, 'index'])->name('operator.index');
+Route::get('/operator/settings', [AdminSettingsController::class, 'index'])->name('admin.settings');
+Route::get('/operator/settings/notifications', [AdminSettingsController::class, 'notifications'])->name('admin.notifications');
+Route::post('/operator/settings/notifications', [AdminSettingsController::class, 'saveNotifications'])->name('admin.notifications.save');
+Route::post('/operator/settings/notifications/test', [AdminSettingsController::class, 'testNotification'])->name('admin.notifications.test');
+Route::get('/operator/destinations', [OperatorController::class, 'destinations'])->name('operator.destinations');
+Route::post('/operator/destinations', [OperatorController::class, 'saveDestination'])->name('operator.destinations.save');
 Route::get('/operator/invitations/new', [OperatorController::class, 'newInvitation'])->name('operator.new');
 Route::post('/operator/invites', [OperatorController::class, 'create'])->name('operator.create');
 Route::get('/operator/requests/{id}', [OperatorController::class, 'setup'])

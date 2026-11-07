@@ -27,31 +27,63 @@
         @elseif ($job->status === 'awaiting_start' && ! $enabled)
             <p>Manual start is unavailable.</p>
         @elseif ($job->status === 'awaiting_start')
-            @if ($destinations === [] || $folders === [])
-                <p>No approved destinations or folders are configured. Ask the staging administrator to add them.</p>
+            <p><a href="{{ route('operator.setup', ['id' => $job->id, 'refresh_folders' => 1], false) }}">Refresh source folders</a></p>
+            @if ($folders === null)
+                <p role="alert">Could not list folders from the connected Google mailbox. Refresh the list to try again.</p>
+            @elseif ($folders === [])
+                <p>No folders are visible over IMAP. Check the Gmail account’s IMAP settings, then refresh the list.</p>
             @else
-                @php($selectedFolders = old('folders', $scope['folders'] ?? []))
+                @php
+                    $selectedFolders = old('folders', $scope['folders'] ?? []);
+                    $managedScope = ($scope['managed_destination'] ?? false) === true;
+                    $previousAccount = $managedScope ? $savedDestinations->first(
+                        fn ($account) => $account->host === $scope['destination_host'] && $account->login === $scope['destination']
+                    ) : null;
+                    $selectedDestination = old('destination', $managedScope
+                        ? ($previousAccount ? 'saved:'.$previousAccount->id : 'new')
+                        : ($scope['destination'] ?? ''));
+                @endphp
                 <form method="post" action="{{ route('operator.start', ['id' => $job->id], false) }}">
                     @csrf
                     <div class="form-field">
                         <label for="destination">Destination mailbox</label>
                         <select id="destination" name="destination" required>
                             <option value="">Choose a destination</option>
-                            @foreach ($destinations as $email => $host)
-                                <option value="{{ $email }}" @selected(old('destination', $scope['destination'] ?? '') === $email)>{{ $email }} · {{ $host }}</option>
-                            @endforeach
+                            @if ($savedDestinations->isNotEmpty())
+                                <optgroup label="Saved destinations">
+                                    @foreach ($savedDestinations as $account)
+                                        <option value="saved:{{ $account->id }}" @selected($selectedDestination === 'saved:'.$account->id)>{{ $account->login }} · {{ $account->host }}</option>
+                                    @endforeach
+                                </optgroup>
+                            @endif
+                            @if ($destinations !== [])
+                                <optgroup label="VM-configured destinations">
+                                    @foreach ($destinations as $email => $host)
+                                        <option value="{{ $email }}" @selected($selectedDestination === $email)>{{ $email }} · {{ $host }}</option>
+                                    @endforeach
+                                </optgroup>
+                            @endif
+                            <option value="new" @selected($selectedDestination === 'new')>Add a new destination</option>
                         </select>
                         @error('destination')<p class="field-error" role="alert">{{ $message }}</p>@enderror
                     </div>
+                    <fieldset id="new-destination" class="form-field folder-options">
+                        <legend>New destination details</legend>
+                        @include('destination-fields', [
+                            'defaultHost' => $managedScope ? $scope['destination_host'] : '',
+                            'defaultLogin' => $managedScope ? $scope['destination'] : '',
+                        ])
+                        <label>
+                            <input type="checkbox" name="save_destination" value="1" @checked(old('save_destination') === '1')>
+                            Save to Destinations for future migrations
+                        </label>
+                        <p class="field-hint">Leave this unchecked to use the new account only for this migration.</p>
+                        @error('save_destination')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                    </fieldset>
                     <fieldset class="form-field folder-options">
                         <legend>Source folders</legend>
-                        <p class="field-hint">Choose up to five approved folders. The worker checks that each folder is visible over IMAP before copying.</p>
-                        @foreach ($folders as $folder)
-                            <label>
-                                <input type="checkbox" name="folders[]" value="{{ $folder }}" @checked(is_array($selectedFolders) && in_array($folder, $selectedFolders, true))>
-                                {{ $folder }}
-                            </label>
-                        @endforeach
+                        <p class="field-hint">Choose the folders to copy. Select each subfolder you want to include.</p>
+                        @include('source-folder-tree', ['nodes' => $folders])
                         @foreach (array_unique(array_merge($errors->get('folders'), ...array_values($errors->get('folders.*')))) as $message)
                             <p class="field-error" role="alert">{{ $message }}</p>
                         @endforeach
@@ -70,8 +102,8 @@
             } }}</p>
         @endif
         @if ($scope !== null && $job->status !== 'awaiting_start')
-            <p><strong>Saved destination:</strong> {{ $scope['destination'] }} · {{ $scope['destination_host'] }}</p>
-            <p><strong>Saved folders:</strong> {{ implode(', ', $scope['folders']) }}</p>
+            <p><strong>Migration destination:</strong> {{ $scope['destination'] }} · {{ $scope['destination_host'] }}</p>
+            <p><strong>Saved folders:</strong> {{ implode(', ', array_map(\App\Support\SourceFolders::displayName(...), $scope['folders'])) }}</p>
         @endif
         @if ($job->test_rerun_copied !== null)
             <p>{{ number_format($job->test_messages_copied) }} copied · {{ number_format($job->test_messages_skipped) }} skipped · {{ number_format($job->test_rerun_copied) }} copied on rerun</p>
@@ -86,5 +118,28 @@
             @endif
         @endif
     </section>
+    @if ($attempts->isNotEmpty())
+        <section class="operator-card form-card" aria-labelledby="attempt-heading">
+            <h2 id="attempt-heading">Attempt history</h2>
+            @foreach ($attempts as $attempt)
+                @php($attemptScope = \App\Support\TestJobScope::decode($attempt->scope))
+                <article>
+                    <p><strong>{{ ucfirst($attempt->status) }}</strong> · Started {{ $attempt->started_at }} UTC</p>
+                    @if ($attempt->finished_at)<p>Finished {{ $attempt->finished_at }} UTC</p>@endif
+                    @if ($attemptScope)
+                        <p>{{ $attemptScope['destination'] }} · {{ $attemptScope['destination_host'] }}</p>
+                        <p>{{ implode(', ', array_map(\App\Support\SourceFolders::displayName(...), $attemptScope['folders'])) }}</p>
+                    @endif
+                    @if ($attempt->failure_reason)
+                        <p>{{ \App\Support\TestFailure::from($attempt->failure_reason)->guidance() }}</p>
+                    @endif
+                    @if ($attempt->copied !== null)
+                        <p>{{ number_format($attempt->copied) }} copied · {{ number_format($attempt->skipped) }} skipped · {{ number_format($attempt->rerun_copied) }} copied on rerun</p>
+                    @endif
+                </article>
+            @endforeach
+        </section>
+    @endif
 </div>
+<script src="/operator-destination.js" defer></script>
 @endsection

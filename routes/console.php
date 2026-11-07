@@ -4,9 +4,34 @@ use App\Http\GoogleConsentController;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use App\Support\MigrationAttempt;
 use App\Support\TestFailure;
 use App\Support\TestInvitation;
 use App\Support\TestJobScope;
+use App\Support\EmailAlerts;
+
+Artisan::command('migrator:notifications {--operations}', function (EmailAlerts $alerts): int {
+    $operations = [];
+    if ($this->option('operations')) {
+        try {
+            $operations = json_decode(stream_get_contents(STDIN, 16384), true, flags: JSON_THROW_ON_ERROR);
+            $keys = array_keys($operations);
+            $expected = array_keys(EmailAlerts::OPERATIONS);
+            sort($keys);
+            sort($expected);
+            if ($keys !== $expected || count(array_filter($operations, 'is_bool')) !== count($operations)) {
+                throw new \InvalidArgumentException('Invalid report.');
+            }
+        } catch (\Throwable) {
+            $this->error('Invalid operational notification report.');
+            return 1;
+        }
+    }
+    $alerts->scan($operations);
+    $sent = $alerts->deliver();
+    $this->info('Notification check complete; '.$sent.' email(s) accepted by the mail server.');
+    return 0;
+})->purpose('Check migration and operational failures and deliver configured email alerts');
 
 Artisan::command('migrator:invite {--google}', function (): int {
     $policy = config('migrator.start_policy');
@@ -65,6 +90,7 @@ Artisan::command('migrator:revoke {id}', function (): int {
             'google_state_hash' => null,
             'google_token' => null,
             'google_token_expires_at' => null,
+            'destination_password' => null,
             'updated_at' => $now,
         ]);
 
@@ -79,114 +105,170 @@ Artisan::command('migrator:revoke {id}', function (): int {
     return 0;
 })->purpose('Revoke a test invitation and status access');
 
-Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--rerun-copied=} {--reason=} {--scope-hash=}', function (): int {
-    $now = now();
-    $request = DB::table('migration_requests')
-        ->where('id', $this->argument('id'))
-        ->where('start_policy', 'manual');
-    $action = $this->argument('action');
-
-    if (in_array($action, ['claim-google', 'claim-queued-google'], true)) {
-        $claim = $request->where('google_oauth', true)
-            ->where('status', $action === 'claim-google' ? 'awaiting_start' : 'test_requested')->where('expires_at', '>', $now)
-            ->where('google_token_expires_at', '>', $now->copy()->addMinutes(5));
-        if ($action === 'claim-google') {
-            // The direct runner is reserved for legacy CLI invitations.
-            $claim->whereNull('operator_invitation_token')->whereNull('test_job_scope');
-        }
-        $job = $claim->first(['google_token', 'test_job_scope']);
-        $encrypted = $job->google_token ?? null;
-        if ($encrypted === null) {
-            $this->error('An eligible Google test request needs fresh browser consent.');
-
+Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--rerun-copied=} {--reason=} {--scope-hash=} {--attempt=}', function (): int {
+    return DB::transaction(function (): int {
+        $attempt = (string) $this->option('attempt');
+        if (! preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D', $attempt)) {
+            $this->error('A valid worker attempt UUID is required.');
             return 1;
         }
+        $now = now();
+        $request = DB::table('migration_requests')
+            ->where('id', $this->argument('id'))
+            ->where('start_policy', 'manual');
+        $action = $this->argument('action');
 
-        if ($action === 'claim-queued-google') {
-            $scope = TestJobScope::decode($job->test_job_scope);
-            $expected = hash('sha256', json_encode($scope, JSON_THROW_ON_ERROR));
-            if (! hash_equals($expected, (string) $this->option('scope-hash'))
-                || ($scope !== null && ! TestJobScope::approved($scope))) {
-                $this->error('The queued test scope changed or is no longer approved.');
+        if (str_starts_with($action, 'claim') && DB::table('migration_attempts')->where('id', $attempt)->exists()) {
+            $this->error('This attempt ID has already been used.');
+            return 1;
+        }
+        if ($action === 'check') {
+            return $request->where('status', 'test_running')->where('active_attempt_id', $attempt)->exists()
+                && DB::table('migration_attempts')->where('id', $attempt)->where('status', 'running')
+                    ->where('deadline_at', '>', $now)->exists() ? 0 : 1;
+        }
 
-                return 1;
+        if (in_array($action, ['claim-google', 'claim-queued-google'], true)) {
+            $claim = $request->where('google_oauth', true)
+                ->where('status', $action === 'claim-google' ? 'awaiting_start' : 'test_requested')->where('expires_at', '>', $now)
+                ->where('google_token_expires_at', '>', $now->copy()->addMinutes(5));
+            if ($action === 'claim-google') {
+                // The direct runner is reserved for legacy CLI invitations.
+                $claim->whereNull('operator_invitation_token')->whereNull('test_job_scope');
             }
-            $claim->where('test_job_scope', $job->test_job_scope);
-        }
-        $token = Crypt::decryptString($encrypted);
-        $updated = $claim->where('google_token', $encrypted)->update([
-            'status' => 'test_running',
-            'queued_at' => $now,
-            'updated_at' => $now,
-            'google_state_hash' => null,
-            'google_token' => null,
-            'google_token_expires_at' => null,
-        ]);
-        if ($updated === 1) {
-            $this->line($token);
-
-            return 0;
-        }
-    } elseif ($action === 'claim') {
-        $updated = $request->where('google_oauth', false)->where('status', 'awaiting_start')
-            ->where('expires_at', '>', $now)
-            ->update(['status' => 'test_running', 'queued_at' => $now, 'updated_at' => $now]);
-    } elseif (in_array($action, ['succeeded', 'failed'], true)) {
-        $reason = $this->option('reason');
-        if ($reason !== null && ($action !== 'failed' || TestFailure::tryFrom($reason) === null)) {
-            $this->error('Invalid worker failure reason.');
-
-            return 1;
-        }
-
-        $result = [
-            'status' => 'test_'.$action,
-            'test_failure_reason' => $reason ?? ($action === 'failed' ? TestFailure::Interrupted->value : null),
-            'updated_at' => $now,
-        ];
-        $counts = [$this->option('copied'), $this->option('skipped'), $this->option('rerun-copied')];
-        if ($counts !== [null, null, null]) {
-            if (($action === 'succeeded' && $counts[2] !== '0')
-                || ! preg_match('/^[0-9]{1,9}$/D', $counts[0] ?? '')
-                || ! preg_match('/^[0-9]{1,9}$/D', $counts[1] ?? '')
-                || ! preg_match('/^[0-9]{1,9}$/D', $counts[2] ?? '')) {
-                $this->error('A verified result requires nonnegative copy and skip counts and a zero-copy rerun.');
+            $job = $claim->first(['google_token', 'test_job_scope', 'destination_password']);
+            $encrypted = $job->google_token ?? null;
+            if ($encrypted === null) {
+                $this->error('An eligible Google test request needs fresh browser consent.');
 
                 return 1;
             }
 
-            $result += [
-                'test_messages_copied' => (int) $counts[0],
-                'test_messages_skipped' => (int) $counts[1],
-                'test_rerun_copied' => (int) $counts[2],
+            $password = null;
+            if ($action === 'claim-queued-google') {
+                $scope = TestJobScope::decode($job->test_job_scope);
+                $expected = hash('sha256', json_encode($scope, JSON_THROW_ON_ERROR));
+                if (! hash_equals($expected, (string) $this->option('scope-hash'))
+                    || ($scope !== null && ! TestJobScope::approved($scope))) {
+                    $this->error('The queued test scope changed or is no longer approved.');
+
+                    return 1;
+                }
+                $claim->where('test_job_scope', $job->test_job_scope);
+                if (($scope['managed_destination'] ?? false) === true) {
+                    if ($job->destination_password === null) {
+                        $this->error('The queued test is missing its destination credential.');
+
+                        return 1;
+                    }
+                    $password = Crypt::decryptString($job->destination_password);
+                    $claim->where('destination_password', $job->destination_password);
+                }
+            }
+            $token = Crypt::decryptString($encrypted);
+            $updated = $claim->where('google_token', $encrypted)->update([
+                'status' => 'test_running',
+                'queued_at' => $now,
+                'updated_at' => $now,
+                'google_state_hash' => null,
+                'google_token' => null,
+                'google_token_expires_at' => null,
+                'destination_password' => null,
+            ]);
+            if ($updated === 1) {
+                MigrationAttempt::record($attempt, $this->argument('id'));
+                $this->line($token);
+                if ($password !== null) {
+                    $this->output->writeln($password, \Symfony\Component\Console\Output\OutputInterface::OUTPUT_RAW);
+                }
+
+                return 0;
+            }
+        } elseif ($action === 'claim') {
+            $updated = $request->where('google_oauth', false)->where('status', 'awaiting_start')
+                ->where('expires_at', '>', $now)
+                ->update(['status' => 'test_running', 'queued_at' => $now, 'updated_at' => $now]);
+        } elseif (in_array($action, ['succeeded', 'failed'], true)) {
+            $reason = $this->option('reason');
+            if ($reason !== null && ($action !== 'failed' || TestFailure::tryFrom($reason) === null)) {
+                $this->error('Invalid worker failure reason.');
+
+                return 1;
+            }
+
+            $result = [
+                'status' => 'test_'.$action,
+                'test_failure_reason' => $reason ?? ($action === 'failed' ? TestFailure::Interrupted->value : null),
+                'updated_at' => $now,
             ];
+            $counts = [$this->option('copied'), $this->option('skipped'), $this->option('rerun-copied')];
+            if ($counts !== [null, null, null]) {
+                if (($action === 'succeeded' && $counts[2] !== '0')
+                    || ! preg_match('/^[0-9]{1,9}$/D', $counts[0] ?? '')
+                    || ! preg_match('/^[0-9]{1,9}$/D', $counts[1] ?? '')
+                    || ! preg_match('/^[0-9]{1,9}$/D', $counts[2] ?? '')) {
+                    $this->error('A verified result requires nonnegative copy and skip counts and a zero-copy rerun.');
+
+                    return 1;
+                }
+
+                $result += [
+                    'test_messages_copied' => (int) $counts[0],
+                    'test_messages_skipped' => (int) $counts[1],
+                    'test_rerun_copied' => (int) $counts[2],
+                ];
+            }
+
+            $live = DB::table('migration_attempts')->where('id', $attempt)
+                ->where('request_id', $this->argument('id'))->where('status', 'running')
+                ->where('deadline_at', '>', $now)->exists();
+            $updated = $live ? $request->where('active_attempt_id', $attempt)
+                ->where('status', 'test_running')->update($result) : 0;
+            if ($updated === 1) {
+                DB::table('migration_attempts')->where('id', $attempt)->update([
+                    'status' => $action, 'finished_at' => $now,
+                    'failure_reason' => $result['test_failure_reason'],
+                    'copied' => $result['test_messages_copied'] ?? null,
+                    'skipped' => $result['test_messages_skipped'] ?? null,
+                    'rerun_copied' => $result['test_rerun_copied'] ?? null,
+                ]);
+            }
+        } else {
+            $this->error('Expected claim, claim-google, claim-queued-google, check, succeeded, or failed.');
+
+            return 1;
         }
 
-        $updated = $request->where('status', 'test_running')->update($result);
-    } else {
-        $this->error('Expected claim, claim-google, succeeded, or failed.');
+        if ($updated !== 1) {
+            $this->error('The request is ineligible for this test worker transition.');
 
-        return 1;
-    }
+            return 1;
+        }
 
-    if ($updated !== 1) {
-        $this->error('The request is ineligible for this test worker transition.');
-
-        return 1;
-    }
-
-    return 0;
+        if ($action === 'claim') {
+            MigrationAttempt::record($attempt, $this->argument('id'));
+        }
+        return 0;
+    });
 })->purpose('Record a manual test worker transition');
 
+Artisan::command('migrator:recover-tests', function (): void {
+    $this->info('Recovered '.MigrationAttempt::recover().' interrupted attempt(s).');
+})->purpose('Fail expired worker attempts without retrying mailbox copies');
+
 Artisan::command('migrator:next-test', function (): void {
-    $cutoff = now()->addMinutes(5);
+    MigrationAttempt::recover();
+    $now = now();
+    $cutoff = $now->copy()->addMinutes(5);
     $queued = DB::table('migration_requests')->where('google_oauth', true)
-        ->where('start_policy', 'manual')->where('status', 'test_requested')
-        ->where('expires_at', '>', now());
-    (clone $queued)->where('google_token_expires_at', '<=', $cutoff)->update([
-        'status' => 'awaiting_start', 'google_token' => null, 'google_token_expires_at' => null, 'updated_at' => now(),
+        ->where('start_policy', 'manual')->where('status', 'test_requested');
+    (clone $queued)->where(fn ($expired) => $expired->where('google_token_expires_at', '<=', $cutoff)
+        ->orWhereNull('google_token_expires_at')->orWhere('expires_at', '<=', $now))->update([
+        'status' => 'awaiting_start', 'google_token' => null, 'google_token_expires_at' => null,
+        'destination_password' => null, 'updated_at' => $now,
     ]);
-    $id = $queued->where('google_token_expires_at', '>', $cutoff)->orderBy('queued_at')->value('id');
+    $id = $queued->where('expires_at', '>', $now)->where('google_token_expires_at', '>', $cutoff)
+        ->orderBy('queued_at')->value('id');
     if ($id !== null) {
         $this->line($id);
     }

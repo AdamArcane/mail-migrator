@@ -102,6 +102,7 @@ final class GoogleConsentController
             'authorized_at' => $now,
             'google_authorized_email' => $token['email'],
             'google_token' => Crypt::encryptString($token['access_token']),
+            'source_folders' => null,
             'google_token_expires_at' => $now->copy()->addSeconds(min($token['expires_in'], 3600) - 30),
             'updated_at' => $now,
         ]);

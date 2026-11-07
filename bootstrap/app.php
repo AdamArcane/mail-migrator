@@ -10,9 +10,12 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->trimStrings(except: ['folders.*', 'smtp_password']);
         $middleware->trustHosts(at: fn () => [
             '^'.preg_quote(parse_url(config('app.url'), PHP_URL_HOST) ?: 'localhost', '/').'$',
         ], subdomains: false);
     })
-    ->withExceptions()
+    ->withExceptions(function (\Illuminate\Foundation\Configuration\Exceptions $exceptions): void {
+        $exceptions->dontFlash(['smtp_password']);
+    })
     ->create();

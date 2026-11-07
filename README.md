@@ -35,3 +35,7 @@ docker run --rm arcane-mail-migrator-test composer test
 ```
 
 See [Deployment and SuiteDash](docs/deployment.md) and the [isolated worker integration plan](docs/worker.md).
+
+See [encrypted backups and restore checks](docs/backups.md) for operational recovery.
+
+See [admin email notifications](docs/notifications.md) to configure SMTP alerts.

@@ -1,5 +1,8 @@
 # Debian VM deployment
 
+For scheduled encrypted backups, isolated restore drills, and replacement-VM
+recovery, see [backup operations](backups.md).
+
 1. Create a dedicated Debian 13 VM on Proxmox. Install Docker Engine with the Compose plugin and enroll the VM in Tailscale. Restrict tailnet access to designated operators and testers. Use a dedicated deployment identity on the VM and a read-only GitHub deploy key kept outside the checkout. Treat Docker access as administrator access on the VM.
 2. Clone the private repository, check out a reviewed commit, then copy `.env.example` as described in the README. Keep file permissions at `0600`. Set `APP_URL` to the exact HTTPS origin clients will visit and `SESSION_SECURE_COOKIE=true`. Keep `APP_DEBUG=false`. Generate a unique `APP_KEY` for this environment.
 3. Build, start and migrate using the README commands. The app publishes only on VM loopback and uses a named volume for SQLite. Enable MagicDNS and HTTPS for the tailnet. Run `sudo tailscale serve --bg http://127.0.0.1:8080` on the VM, then check `tailscale serve status` and use the reported HTTPS hostname for `APP_URL`. If you edit `.env`, apply the change with `docker compose up -d`. [Tailscale Serve documentation](https://tailscale.com/docs/reference/tailscale-cli/serve)

@@ -38,7 +38,35 @@ Issue an invitation with `sudo docker compose exec -u www-data app php artisan m
 bash worker/run-test REQUEST_ID GOOGLE_DIR DESTINATION_DIR
 ```
 
-Refresh the client status page during the run. The runner claims the request once, checks both logins, previews the single-folder operation, copies it and reruns the copy. A successful result requires zero messages transferred on the rerun and matching folder counts. It removes the supplied temporary credential files after success. The worker runs as a non-root process in a read-only container with networking disabled, reaching the two validated endpoints through private Unix-socket relays on the host. Laravel receives only status transitions through Artisan. Failed runs preserve the credentials for investigation until the operator removes them or the VM reboots. A host crash can leave a request marked running. Once the operator confirms no worker is active, use `migrator:imap-test REQUEST_ID failed` in the app container to close it.
+Refresh the client status page during the run. The runner claims the request once, checks both logins, previews the single-folder operation, copies it and reruns the copy. A successful result requires zero messages transferred on the rerun and matching folder counts. It removes the supplied temporary credential files after success. The worker runs as a non-root process in a read-only container with networking disabled, reaching the two validated endpoints through private Unix-socket relays on the host. Laravel receives only status transitions through Artisan. Failed runs preserve the credentials for investigation until the operator removes them or the VM reboots. Interrupted tracked attempts recover automatically after their deadline; see Worker interruption recovery below.
+
+## Worker interruption recovery
+
+Each claim now requires a fresh `--attempt=UUID`. The claim, consumed credentials,
+saved scope, and attempt record commit in one database transaction. Results and
+phase checks require the same active attempt ID and an unexpired deadline.
+Migration details retain attempt history, scope, timestamps, sanitized failure
+guidance, and copy counts across reauthorization and retries.
+
+The dispatcher limits a run to 15 minutes; each IMAP phase remains limited to
+180 seconds. Attempts expire after 20 minutes. On each timer tick,
+`migrator:next-test` marks expired attempts interrupted. Operators may also run
+`php artisan migrator:recover-tests`. Recovery never queues a retry: request
+fresh authorization and review the scope before manually starting again.
+Old attempt IDs cannot update newer results or be reused for a claim.
+
+The dispatcher acquires the runner's exclusive host lock before removing any
+orphan containers carrying the `arcane.mail-migrator.worker=true` label. It
+stops these before selecting another job, then removes abandoned operator-owned
+private `relay.*` directories so a SIGKILL cannot leave staged credentials behind.
+The same host lock protects active runs from this cleanup. The systemd unit recreates the private
+runtime directory after boot. Install the updated unit and run
+`sudo systemctl daemon-reload` when deploying this change.
+
+Deploy the app schema and runner together with dispatch paused and no active
+copy. Pre-existing running requests have no attempt record: confirm no worker
+is active and close them before deploying. For tracked attempts, use automatic
+deadline recovery rather than an unfenced manual result update.
 
 ## Browser Google consent for staging
 
@@ -50,6 +78,6 @@ Enter the destination password with `bash worker/enter-credentials`, then start 
 
 ## Invitation workflow
 
-Create an invitation with a name and source provider. Share the direct URL, or put the optional iframe URL in the client’s SuiteDash embed. After the invitee authorizes the staging Google mailbox, open **Set up migration**, check the connected source, select a destination and up to five folders, and click **Start migration**. The worker uses the saved scope for that queued attempt and checks folder visibility before copying. Requests authorized before the setup page was added need to reconnect Google before starting.
+Create an invitation with a name and source provider. Share the direct URL, or put the optional iframe URL in the client’s SuiteDash embed. After the invitee authorizes the staging Google mailbox, open **Set up migration**, check the connected source, choose a destination and select folders from the Google IMAP hierarchy, then click **Start migration**. Select each subfolder you want to include. The worker uses the saved scope for that queued attempt and checks folder visibility before copying.
 
-The setup page lists the destinations and folders from `MIGRATOR_TEST_DESTINATIONS` and `MIGRATOR_TEST_FOLDERS`. For each destination, provision a private saved password on the VM before adding it to the allowlist. The original host and login in `worker/mailboxes.local` use `~/.config/arcane-imap-worker/destination`. Other approved pairs use a filename beginning with `destination-` followed by the SHA-256 hex digest of the exact IMAP hostname, a newline, and the login (no trailing newline). Use mode `0600` and worker ownership. The web app never reads these files.
+Operators can enter a destination in the browser or choose a saved or VM-configured destination. For VM-configured accounts in `MIGRATOR_TEST_DESTINATIONS`, provision a private saved password before adding the account. The original host and login in `worker/mailboxes.local` use `~/.config/arcane-imap-worker/destination`. Other configured pairs use a filename beginning with `destination-` followed by the SHA-256 hex digest of the exact IMAP hostname, a newline, and the login (no trailing newline). Use mode `0600` and worker ownership. The web app never reads these files.

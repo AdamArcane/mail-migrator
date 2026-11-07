@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+python3 ops/notification-report.py \
+    | sudo -n docker compose exec -T -u www-data app php artisan migrator:notifications --operations

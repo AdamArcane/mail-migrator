@@ -2,14 +2,20 @@
 
 namespace App\Http;
 
+use App\Support\GoogleImapFolders;
+use App\Support\MigrationDestination;
+use App\Support\SourceFolders;
 use App\Support\TestInvitation;
 use App\Support\TestJobScope;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use RuntimeException;
 
 final class OperatorController
 {
@@ -31,7 +37,25 @@ final class OperatorController
         ]);
     }
 
-    public function setup(Request $request, string $id): Response
+    public function destinations(Request $request): Response
+    {
+        $this->authorize($request);
+        return response()->view('operator-destinations', [
+            'saved' => $this->savedDestinations(),
+        ], headers: ['Content-Security-Policy' => self::POLICY, 'Cache-Control' => 'no-store']);
+    }
+
+    public function saveDestination(Request $request): RedirectResponse
+    {
+        $this->authorize($request);
+        $input = $request->validate(MigrationDestination::rules());
+        MigrationDestination::save(strtolower($input['host']), $input['login'], Crypt::encryptString($input['password']));
+        $request->session()->flash('operator_notice', 'Destination saved.');
+
+        return new RedirectResponse(route('operator.destinations', absolute: false), 303);
+    }
+
+    public function setup(Request $request, string $id, GoogleImapFolders $imap): Response
     {
         $this->authorize($request);
         $job = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
@@ -42,16 +66,31 @@ final class OperatorController
             ]);
         abort_if($job === null, 404);
 
+        $active = Carbon::parse($job->expires_at)->isFuture();
+        $fresh = $job->google_authorized_email && $job->google_token_expires_at
+            && Carbon::parse($job->google_token_expires_at)->gt(now()->addMinutes(5));
+        $enabled = config('migrator.start_policy') === 'manual' && $job->start_policy === 'manual';
+        $sourceApproved = in_array($job->google_authorized_email, TestJobScope::sources(), true);
+        $folders = null;
+        if ($active && $fresh && $enabled && $sourceApproved && $job->status === 'awaiting_start') {
+            $eligible = $this->readyToStart($id, now());
+            $connection = $eligible->first(['google_authorized_email', 'google_token', 'source_folders']);
+            if ($connection !== null && $connection->google_authorized_email === $job->google_authorized_email) {
+                $folders = $this->discoverFolders($eligible, $connection, $imap, $request->boolean('refresh_folders'));
+            }
+        }
+
         return response()->view('operator-setup', [
+            'attempts' => DB::table('migration_attempts')->where('request_id', $id)->orderByDesc('started_at')->get(),
             'job' => $job,
             'scope' => TestJobScope::decode($job->test_job_scope),
-            'active' => \Illuminate\Support\Carbon::parse($job->expires_at)->isFuture(),
-            'fresh' => $job->google_authorized_email && $job->google_token_expires_at
-                && \Illuminate\Support\Carbon::parse($job->google_token_expires_at)->gt(now()->addMinutes(5)),
-            'enabled' => config('migrator.start_policy') === 'manual' && $job->start_policy === 'manual',
-            'sourceApproved' => in_array($job->google_authorized_email, TestJobScope::sources(), true),
+            'active' => $active,
+            'fresh' => $fresh,
+            'enabled' => $enabled,
+            'sourceApproved' => $sourceApproved,
             'destinations' => TestJobScope::destinations(),
-            'folders' => TestJobScope::folders(),
+            'savedDestinations' => $this->savedDestinations(),
+            'folders' => $folders === null ? null : SourceFolders::tree($folders),
         ], headers: ['Content-Security-Policy' => self::POLICY, 'Cache-Control' => 'no-store']);
     }
 
@@ -96,38 +135,71 @@ final class OperatorController
         ]);
     }
 
-    public function start(Request $request, string $id): RedirectResponse
+    public function start(Request $request, string $id, GoogleImapFolders $imap): RedirectResponse
     {
         $this->authorize($request);
         abort_unless(config('migrator.start_policy') === 'manual', 409);
         $now = now();
-        $eligible = DB::table('migration_requests')->where('id', $id)
-            ->where('google_oauth', true)->where('start_policy', 'manual')
-            ->where('status', 'awaiting_start')->where('expires_at', '>', $now)
-            ->whereNotNull('google_token')->where('google_token_expires_at', '>', $now->copy()->addMinutes(5));
-        $source = $eligible->value('google_authorized_email');
+        $eligible = $this->readyToStart($id, $now);
+        $connection = $eligible->first(['google_authorized_email', 'google_token', 'source_folders']);
+        $source = $connection->google_authorized_email ?? null;
         abort_unless($source !== null, 409, 'This request needs fresh Google consent or has already started.');
         abort_unless(in_array($source, TestJobScope::sources(), true), 409, 'This Google mailbox is no longer approved.');
+        $folders = $this->discoverFolders($eligible, $connection, $imap);
+        abort_if($folders === null, 409, 'Could not check the source folders. Reopen setup and refresh the list.');
+        $selectable = [];
+        foreach ($folders as $folder) {
+            if ($folder['selectable'] && SourceFolders::validName($folder['name'])) {
+                $selectable[$folder['name']] = true;
+            }
+        }
 
         $destinations = TestJobScope::destinations();
+        $saved = $this->savedDestinations()->keyBy(fn (object $account): string => 'saved:'.$account->id);
+        $adding = $request->input('destination') === 'new';
+        $destinationRules = $adding ? MigrationDestination::rules() : [];
         $input = $request->validate([
-            'destination' => ['required', 'string', Rule::in(array_keys($destinations))],
-            'folders' => ['required', 'array', 'list', 'min:1', 'max:5'],
-            'folders.*' => ['required', 'string', 'distinct:strict', Rule::in(TestJobScope::folders())],
-        ]);
+            'destination' => ['required', 'string', Rule::in(['new', ...array_keys($destinations), ...$saved->keys()->all()])],
+            'save_destination' => ['sometimes', 'boolean'],
+            'folders' => ['required', 'array', 'list', 'min:1', 'max:'.SourceFolders::MAX_SELECTION],
+            'folders.*' => ['bail', 'required', 'string', 'distinct:strict', function ($attribute, string $value, $fail) use ($selectable): void {
+                if (! isset($selectable[$value])) {
+                    $fail('Choose a selectable folder from the connected Google mailbox.');
+                }
+            }],
+        ] + $destinationRules);
+        $account = $saved->get($input['destination']);
+        $managed = $adding || $account !== null;
         $scope = [
             'source' => $source,
-            'destination' => $input['destination'],
-            'destination_host' => $destinations[$input['destination']],
+            'destination' => $adding ? $input['login'] : ($account->login ?? $input['destination']),
+            'destination_host' => $adding ? strtolower($input['host']) : ($account->host ?? $destinations[$input['destination']]),
             'folders' => $input['folders'],
         ];
-        $updated = $eligible->where('google_authorized_email', $source)->update([
-            'test_job_scope' => json_encode($scope, JSON_THROW_ON_ERROR),
-            'status' => 'test_requested',
-            'queued_at' => $now,
-            'updated_at' => $now,
-        ]);
-        abort_unless($updated === 1, 409, 'This request needs fresh Google consent or has already started.');
+        $encrypted = null;
+        if ($managed) {
+            $scope['managed_destination'] = true;
+            $encrypted = $adding ? Crypt::encryptString($input['password'])
+                : DB::table('saved_destinations')->where('id', $account->id)->value('encrypted_password');
+            abort_if($encrypted === null, 409, 'This saved destination is unavailable.');
+        }
+        $save = $adding && ($input['save_destination'] ?? false);
+        DB::transaction(function () use ($id, $connection, $scope, $encrypted, $save): void {
+            $now = now();
+            $updated = $this->readyToStart($id, $now)
+                ->where('google_token', $connection->google_token)->where('source_folders', $connection->source_folders)
+                ->update([
+                    'test_job_scope' => json_encode($scope, JSON_THROW_ON_ERROR),
+                    'destination_password' => $encrypted,
+                    'status' => 'test_requested',
+                    'queued_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            abort_unless($updated === 1, 409, 'This request needs fresh Google consent or has already started.');
+            if ($save) {
+                MigrationDestination::save($scope['destination_host'], $scope['destination'], $encrypted);
+            }
+        });
         $request->session()->flash('operator_notice', 'Migration queued. The worker will pick it up shortly.');
 
         return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
@@ -150,6 +222,8 @@ final class OperatorController
                 'google_state_hash' => null,
                 'google_token' => null,
                 'google_token_expires_at' => null,
+                'source_folders' => null,
+                'destination_password' => null,
                 'test_failure_reason' => null,
                 'test_messages_copied' => null,
                 'test_messages_skipped' => null,
@@ -162,10 +236,49 @@ final class OperatorController
         return new RedirectResponse(route('operator.index', absolute: false), 303);
     }
 
+    private function readyToStart(string $id, Carbon $now): Builder
+    {
+        return DB::table('migration_requests')->where('id', $id)
+            ->where('google_oauth', true)->where('start_policy', 'manual')
+            ->where('status', 'awaiting_start')->where('expires_at', '>', $now)
+            ->whereNotNull('google_token')->where('google_token_expires_at', '>', $now->copy()->addMinutes(5));
+    }
+
+    private function discoverFolders(
+        Builder $eligible,
+        object $connection,
+        GoogleImapFolders $imap,
+        bool $refresh = false,
+    ): ?array {
+        $cached = $connection->source_folders === null ? null
+            : json_decode($connection->source_folders, true, flags: JSON_THROW_ON_ERROR);
+        if (! $refresh && isset($cached['mailboxes'])) {
+            return $cached['mailboxes'];
+        }
+        try {
+            $folders = $imap->discover($connection->google_authorized_email, Crypt::decryptString($connection->google_token));
+            $snapshot = json_encode(['mailboxes' => $folders], JSON_THROW_ON_ERROR);
+        } catch (RuntimeException) {
+            $folders = $snapshot = null;
+        }
+
+        $updated = (clone $eligible)->where('google_token', $connection->google_token)
+            ->where('source_folders', $connection->source_folders)->update(['source_folders' => $snapshot]);
+        if ($updated !== 1) {
+            return null;
+        }
+        $connection->source_folders = $snapshot;
+
+        return $folders;
+    }
+
+    private function savedDestinations(): \Illuminate\Support\Collection
+    {
+        return DB::table('saved_destinations')->orderBy('host')->orderBy('login')->get(['id', 'host', 'login']);
+    }
+
     private function authorize(Request $request): void
     {
-        $operator = config('migrator.operator_login');
-        abort_unless(is_string($operator) && $operator !== ''
-            && hash_equals($operator, (string) $request->header('Tailscale-User-Login')), 403);
+        \App\Support\OperatorAccess::authorize($request);
     }
 }

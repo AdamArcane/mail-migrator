@@ -7,9 +7,13 @@
         <h1>Migrations</h1>
         <p>Create invitations, track authorization, and start migrations.</p>
     </div>
-    @if ($enabled)
-        <a class="button" href="{{ route('operator.new', absolute: false) }}">Create invitation</a>
-    @endif
+    <div class="form-actions">
+        <a class="button button-secondary" href="{{ route('admin.settings', absolute: false) }}">Admin settings</a>
+        <a class="button button-secondary" href="{{ route('operator.destinations', absolute: false) }}">Destinations</a>
+        @if ($enabled)
+            <a class="button" href="{{ route('operator.new', absolute: false) }}">Create invitation</a>
+        @endif
+    </div>
 </div>
 @if (session('operator_notice'))
     <p class="notice notice-success" role="status">{{ session('operator_notice') }}</p>

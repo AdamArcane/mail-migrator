@@ -8,3 +8,4 @@
 /storage/**
 !/storage/.gitignore
 /worker/mailboxes.local
+__pycache__/

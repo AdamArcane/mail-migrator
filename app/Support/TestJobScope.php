@@ -26,14 +26,6 @@ final class TestJobScope
         );
     }
 
-    public static function folders(): array
-    {
-        return array_values(array_unique(array_filter(
-            array_map('trim', explode(',', config('migrator.test_folders'))),
-            fn (string $folder) => preg_match('/^Arcane-IMAP-Test(?:[-_][A-Za-z0-9_-]{1,40})?$/D', $folder),
-        )));
-    }
-
     public static function decode(?string $scope): ?array
     {
         return $scope === null ? null : json_decode($scope, true, flags: JSON_THROW_ON_ERROR);
@@ -41,9 +33,14 @@ final class TestJobScope
 
     public static function approved(array $scope): bool
     {
+        $destinationApproved = ($scope['managed_destination'] ?? false) === true
+            ? MigrationDestination::validEndpoint($scope['destination_host'], $scope['destination'])
+            : (self::destinations()[$scope['destination']] ?? null) === $scope['destination_host'];
+
         return in_array($scope['source'], self::sources(), true)
-            && (self::destinations()[$scope['destination']] ?? null) === $scope['destination_host']
+            && $destinationApproved
             && $scope['folders'] !== []
-            && array_diff($scope['folders'], self::folders()) === [];
+            && count($scope['folders']) <= SourceFolders::MAX_SELECTION
+            && array_all($scope['folders'], fn ($folder) => is_string($folder) && SourceFolders::validName($folder));
     }
 }

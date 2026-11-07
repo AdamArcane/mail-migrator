@@ -1,0 +1,12 @@
+[Unit]
+Description=Check Arcane mail migrator health and send configured email alerts
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=deploy
+WorkingDirectory=/home/deploy/arcane-mail-migrator
+ExecStart=/bin/bash /home/deploy/arcane-mail-migrator/ops/check-notifications
+UMask=0077
+TimeoutStartSec=3min

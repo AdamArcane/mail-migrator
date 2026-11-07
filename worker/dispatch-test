@@ -2,7 +2,27 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
+exec 8>/run/arcane-imap-secrets/worker.lock
+flock -n 8 || exit 0
+# The runner holds this same lock for its lifetime. Any labeled container left
+# while we own the lock survived a killed runner and must stop before dispatch.
+orphans=$(sudo -n docker ps -aq --filter label=arcane.mail-migrator.worker=true)
+if [[ -n "$orphans" ]]; then
+    while IFS= read -r container; do
+        sudo -n docker rm -f "$container" >/dev/null
+    done <<< "$orphans"
+fi
+# SIGKILL bypasses the runner's EXIT trap. Once its lock is free and its
+# containers are stopped, remove only its private, operator-owned run dirs.
+runner_uid=$(id -u)
+for abandoned in /run/arcane-imap-secrets/relay.*; do
+    [[ -d "$abandoned" && ! -L "$abandoned" ]] || continue
+    [[ "$(stat -c '%u:%a' "$abandoned")" == "$runner_uid:700" ]] || continue
+    rm -rf -- "$abandoned"
+done
 id=$(sudo -n docker compose exec -T -u www-data app php artisan migrator:next-test)
+flock -u 8
+exec 8>&-
 [[ -n "$id" ]] || exit 0
 [[ "$id" =~ ^[0-9a-f-]{36}$ ]]
-ARCANE_CLAIM_ACTION=claim-queued-google bash worker/run-test "$id" </dev/null
+ARCANE_CLAIM_ACTION=claim-queued-google timeout --kill-after=30 900 bash worker/run-test "$id" </dev/null
