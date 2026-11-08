@@ -63,8 +63,10 @@ d="$run/credentials"
 pids=()
 claimed=true
 failure=interrupted
-sudo() { [[ "$DOCKER_OK" == true ]]; }
-python3() { [[ "$RELAY_OK" == true ]]; }
+python3() {
+    if [[ "$1" == worker/runtime.py ]]; then [[ "$DOCKER_OK" == true ]];
+    else [[ "$RELAY_OK" == true ]]; fi
+}
 artisan() {
     if [[ "$1" == cancel-check ]]; then [[ "$CANCELLING" == true ]]; return; fi
     if [[ "$1" == cancel-ack ]]; then

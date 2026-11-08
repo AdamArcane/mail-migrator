@@ -7,6 +7,8 @@
     </testsuites>
     <php>
         <env name="MIGRATOR_PREFLIGHT_REQUIRED" value="false" force="true"/>
+        <env name="MIGRATOR_WORKER_MAX_RUN_SECONDS" value="21600" force="true"/>
+        <env name="MIGRATOR_WORKER_MAX_BYTES" value="52428800" force="true"/>
         <env name="CACHE_STORE" value="array" force="true"/>
         <env name="APP_ENV" value="testing" force="true"/>
         <env name="APP_KEY" value="base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" force="true"/>

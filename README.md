@@ -1,55 +1,63 @@
 # Arcane Tech Mail Migrator
 
-A Laravel 13 and Docker Compose app for Arcane Tech's operator-managed mailbox migration workflow. The operator creates an invitation; the recipient chooses a supported source provider and authorizes the mailbox they want to migrate. Google and password-based IMAP sources are supported. The operator reviews the verified connected mailbox, destination and folders before starting the copy. Reconnecting withdraws any approval and requires a new review. Copy workers retain attempt history and verify a duplicate-free rerun. The current deployment remains tailnet-only staging.
+A Laravel 13 app for Arcane Tech's operator-managed mailbox migration workflow.
+Native PHP execution is the default; Docker remains an optional packaging method.
+The recipient authorizes a Google or IMAP mailbox, then the operator reviews the
+connection, destination and folders before starting a copy. Reconnecting requires
+a new review. Workers retain attempt history and verify a duplicate-free rerun.
+The current development environment is accessible only through Tailscale.
 
 ## Run locally
 
-Use Docker Engine and the Docker Compose plugin.
+The existing environment is already configured: edit source and refresh the
+browser. See [native setup and optional Docker](docs/native-development.md) for
+host dependencies, services, worker isolation and migration of an existing install.
+
+For a **new** local checkout with PHP 8.4+ and Composer installed:
 
 ```sh
 umask 077
 cp .env.example .env
-docker compose build
-docker compose run --rm --no-deps app php artisan key:generate --show
+composer install
+mkdir -p bootstrap/cache storage/framework/views storage/framework/sessions storage/framework/cache/data storage/logs
+touch database/database.sqlite
 ```
 
-Paste the generated value into `APP_KEY` in the local `.env` and keep it private. Then run:
+Set `DB_DATABASE` in the new `.env` to the absolute path of that SQLite file and
+set `APP_URL=http://localhost:8080` and `SESSION_SECURE_COOKIE=false` for a local
+HTTP preview. Generate a key only for a new installation; preserve existing keys.
 
 ```sh
-docker compose up -d
-docker compose exec -u www-data app php artisan migrate --force
-docker compose exec -u www-data app php artisan migrator:invite
+php artisan key:generate
+php artisan migrate
+php artisan serve --host=127.0.0.1 --port=8080
 ```
 
-Open the printed URL in a browser and simulate consent using either provider. The link grants access to that request for seven days. Treat the URL as a bearer secret. Share it only with the intended tester, and keep it out of logs, tickets, and shared portal content. After opening it, the browser uses a session cookie on the status page. Opening another invitation in the same browser switches the active request.
+In another terminal, run `php artisan migrator:invite`. The invitation grants
+access to that request for seven days. Share it only with its intended recipient
+and keep it out of logs and tickets. Real mailbox transfers require the native
+worker setup, provider configuration and explicit operator approval.
 
-`MIGRATOR_START_POLICY=manual` is the default. After mock consent, run `docker compose exec -u www-data app php artisan migrator:start <request-id>`. To test automatic queuing, set the policy to `automatic`, run `docker compose up -d` to apply the environment change, then issue a fresh invitation. Each request keeps the policy it was created with. Queued status is simulated in both modes.
+`MIGRATOR_START_POLICY=manual` is the default. For mock requests, use
+`php artisan migrator:start <request-id>`. Each request retains the policy it was
+created with; real transfers retain their operator review and preflight checks.
 
-Use `docker compose exec -u www-data app php artisan migrator:revoke <request-id>` to disable an invitation and its existing status sessions.
+Use `php artisan migrator:revoke <request-id>` to disable an invitation and its
+existing status sessions.
 
 ## Live source editing
 
-This checkout includes `compose.override.yaml`, which Docker Compose loads
-automatically. It mounts the application source into the container and disables
-PHP opcode caching. After the initial build, edit PHP, Blade, CSS or JavaScript
-in this checkout and refresh the browser; no rebuild is needed. Dependencies and
-writable Laravel runtime files stay inside the container, and the database stays
-in the existing named volume.
-
-Apply the development mounts once with `sudo docker compose up -d --no-deps app`.
-Dependency or Dockerfile changes still require a rebuild. After editing `.env`,
-run `sudo docker compose up -d --no-deps app`; database schema changes still need
-`sudo docker compose exec -u www-data app php artisan migrate --force`.
-Avoid caching Laravel configuration, routes or views during development.
-
-For an image-only deployment without these development mounts, explicitly use
-`docker compose -f compose.yaml up -d --build app`.
+The native PHP-FPM service reads source directly and disables opcode caching.
+Edit PHP, Blade, CSS or JavaScript and refresh. Laravel's queue listener loads
+fresh application code for each job. Avoid caching configuration, routes or views
+in development. Run `composer install` after dependency changes and
+`php artisan migrate` after schema changes. No Docker rebuild is needed.
 
 ## Tests
 
 ```sh
-docker build --target test -t arcane-mail-migrator-test .
-docker run --rm arcane-mail-migrator-test composer test
+composer test
+python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
 See [Deployment and SuiteDash](docs/deployment.md) and the [isolated worker integration plan](docs/worker.md).

@@ -117,8 +117,7 @@ def main():
         return 2
     root = pathlib.Path(__file__).resolve().parents[1]
     parent = os.getppid()
-    prefix = ['sudo', '-n', 'docker', 'compose', 'exec', '-T', '-u', 'www-data', 'app',
-              'php', 'artisan', 'migrator:imap-test', request_id]
+    prefix = ['bash', str(root / 'bin/console'), 'migrator:imap-test', request_id]
 
     hard_deadline = float("inf")
 
@@ -191,9 +190,9 @@ def main():
             (run / 'failure-reason').write_text(reason)
         except OSError:
             pass
-        # Killing the Docker client alone does not stop its container.
+        # Stop the entire isolated worker, including detached descendants.
         try:
-            subprocess.run(['sudo', '-n', 'docker', 'rm', '-f', name], stdout=subprocess.DEVNULL,
+            subprocess.run([sys.executable, str(root / 'worker/runtime.py'), 'stop', name], stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=15)
         except Exception:
             pass

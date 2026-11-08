@@ -1,7 +1,6 @@
 [Unit]
 Description=Check Arcane mail migrator health and send configured email alerts
-After=docker.service
-Requires=docker.service
+After=network-online.target
 
 [Service]
 Type=oneshot

@@ -1,5 +1,11 @@
 # Debian VM deployment
 
+Native execution is now the default for this development environment. Follow
+[native development](native-development.md) for the current services and data
+locations. The Docker-based instructions below remain an optional deployment
+method for a separate installation. Do not start them against this host's old
+Docker database while native services are running.
+
 Backup and recovery scheduling are handled by the hosting platform. See
 [infrastructure responsibilities](infrastructure.md) for the state and matching
 key a platform snapshot must preserve.

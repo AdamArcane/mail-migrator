@@ -11,8 +11,9 @@ state helps avoid uncertain or overlapping runs after a failure.
 
 If the infrastructure preserves application state, preserve these together:
 
-- The `migrator-data` volume and its SQLite database at the configured
-  `DB_DATABASE` path, captured consistently by stopping writes or using SQLite's
+- The active SQLite database at the configured `DB_DATABASE` path (currently
+  `/var/lib/migrator/database.sqlite` for native execution; the `migrator-data`
+  volume for a Docker installation), captured consistently by stopping writes or using SQLite's
   backup API.
 - The matching `APP_KEY` and private deployment environment. Replacing the key
   makes saved credentials and invitation tokens unreadable.

@@ -1,5 +1,11 @@
 # Isolated IMAP worker integration plan
 
+The current development runtime uses Laravel queue dispatch and native
+systemd/Bubblewrap isolation, with Docker optional. See
+[native development](native-development.md) for the implemented architecture,
+services and validation commands. The container-focused plan below describes the
+original backend and its isolation requirements.
+
 ## First test
 
 - Use two disposable test mailboxes with synthetic messages and a uniquely named folder. Pin a reviewed imapsync release and verify its current CLI, license and image provenance before packaging it.

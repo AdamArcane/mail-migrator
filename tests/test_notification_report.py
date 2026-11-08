@@ -8,6 +8,15 @@ spec.loader.exec_module(report)
 
 
 class NotificationReportTest(unittest.TestCase):
+    def test_native_dispatch_requires_a_healthy_laravel_queue(self):
+        dispatcher = 'Id=arcane-imap-test.service\nResult=success\n\nId=arcane-imap-test.timer\nActiveState=active\n'
+        self.assertTrue(report.dispatcher_health(dispatcher, require_queue=True)['dispatcher_disabled'])
+        queue = '\nId=arcane-mail-queue.service\nResult=success\nActiveState=active\n'
+        self.assertEqual(report.dispatcher_health(dispatcher + queue, require_queue=True),
+                         {'dispatcher_failed': False, 'dispatcher_disabled': False})
+        self.assertTrue(report.dispatcher_health(dispatcher + queue.replace('Result=success', 'Result=signal'),
+                                                require_queue=True)['dispatcher_failed'])
+
     def test_healthy_dispatcher_has_no_alerts(self):
         result = report.dispatcher_health('Id=arcane-imap-test.service\nResult=success\nActiveState=inactive\n\nId=arcane-imap-test.timer\nActiveState=active\n')
         self.assertEqual(result, {'dispatcher_failed': False, 'dispatcher_disabled': False})

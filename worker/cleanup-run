@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # Sourced by run-test; acknowledge cancellation only after confirmed host cleanup.
 cleanup() {
-    local stopped=false remaining
-    if sudo -n docker rm -f "$name" >/dev/null 2>&1; then
-        stopped=true
-    elif remaining=$(sudo -n docker ps -aq --filter "name=^/${name}$" 2>/dev/null) && [[ -z "$remaining" ]]; then
+    local stopped=false
+    if python3 worker/runtime.py stop "$name"; then
         stopped=true
     fi
     for pid in "${pids[@]}"; do

@@ -458,3 +458,11 @@ Artisan::command('migrator:test-source {id}', function (): int {
 })->purpose('Read the verified source mailbox for the legacy direct runner');
 
 require __DIR__.'/preflight-console.php';
+
+Artisan::command('migrator:dispatch', function (): void {
+    \App\Jobs\DispatchMigration::dispatch()->onConnection('database')->onQueue('migrations');
+})->purpose('Queue one unique check for explicitly approved migration work');
+
+Artisan::command('migrator:queue-health', function (): int {
+    return DB::table('failed_jobs')->where('queue', 'migrations')->exists() ? 1 : 0;
+})->purpose('Report unreviewed migration queue failures without exposing job payloads');

@@ -9,3 +9,5 @@
 !/storage/.gitignore
 /worker/mailboxes.local
 __pycache__/
+
+/.phpunit.result.cache

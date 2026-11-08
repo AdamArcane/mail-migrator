@@ -2,6 +2,35 @@
 
 Updated November 8, 2026.
 
+## Current runtime — native development
+
+The active app now runs directly from `/home/deploy/arcane-mail-migrator` through
+`arcane-mail-web.service` (Nginx) and `arcane-mail-php.service` (PHP-FPM 8.5).
+Tailscale Serve and the loopback HTTP port remain unchanged. Source edits apply
+on refresh; opcode caching is disabled. Leave edits uncommitted for user review.
+See `AGENTS.md` and `docs/native-development.md` for the current workflow.
+
+Laravel's `arcane-mail-queue.service` uses `queue:listen`, and the dispatch timer
+enqueues unique `DispatchMigration` jobs. Approval, preflight, attempt leases,
+progress, token renewal and cancellation checks are retained. imapsync 2.326 runs
+in native systemd/Bubblewrap isolation, with the Docker worker backend optional.
+Notification health checks cover both dispatch and the Laravel queue.
+
+The original `.env` and keys are unchanged. All pre-existing application table
+fingerprints matched after copying the database with SQLite's backup API and
+adding the Laravel queue tables. The active database is now the host file
+`/var/lib/migrator/database.sqlite`. The old Docker app is stopped and its original
+volume retained as a cutover snapshot, not a live replica. Never start it alongside
+native services or replace current state with that old volume without review.
+
+Validation: 118 Laravel tests / 1,734 assertions; 29 Python tests; native local
+IMAP fixture checks for verified TLS login, filesystem/network isolation and
+complete worker cancellation; optional Docker worker TLS fixture login; operator,
+asset and Tailscale HTTPS checks. No real mailbox copy or manual test email was
+initiated. Native web/queue services and both existing timers are enabled.
+
+Earlier sections describe the previous Docker-based operation.
+
 ## Product UI — deployed
 
 The approved Arcane Mail Migrator redesign is deployed. See docs/ui-design.md.

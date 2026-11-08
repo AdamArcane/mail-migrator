@@ -32,7 +32,7 @@ dest_host=${mailboxes[1]}
 dest_user=${mailboxes[2]}
 folders=(Arcane-IMAP-Test)
 managed=false
-scope=$(sudo -n docker compose exec -T -u www-data app php artisan migrator:test-scope "$request_id" </dev/null)
+scope=$(bash bin/console migrator:test-scope "$request_id" </dev/null)
 if [[ "$scope" != null ]]; then
     [[ -z "$d" && -z "$s" ]] || { echo 'Scoped jobs use the destination approved when queued.' >&2; exit 1; }
     mapfile -t scope_fields < <(python3 -c 'import json,sys; scope=json.load(sys.stdin); print(scope["source"],scope["destination_host"],scope["destination"],str(scope.get("managed_destination", False)).lower(),scope.get("source_provider", "google"),scope.get("source_host", "imap.gmail.com"),scope.get("source_port", 993),scope.get("source_security", "tls"),*scope["folders"],sep="\n")' <<< "$scope")
@@ -47,7 +47,7 @@ if [[ "$scope" != null ]]; then
     source_security=${scope_fields[7]}
     folders=("${scope_fields[@]:8}")
 else
-    expected_source=$(sudo -n docker compose exec -T -u www-data app php artisan migrator:test-source "$request_id" </dev/null)
+    expected_source=$(bash bin/console migrator:test-source "$request_id" </dev/null)
     if [[ "$expected_source" != null ]]; then source_user=$expected_source; fi
 fi
 folder_args=()
@@ -100,7 +100,7 @@ pids=()
 claimed=false
 failure=interrupted
 artisan() {
-    sudo -n docker compose exec -T -u www-data app php artisan migrator:imap-test "$request_id" "$@" --attempt="$attempt_id"
+    bash bin/console migrator:imap-test "$request_id" "$@" --attempt="$attempt_id"
 }
 source worker/cleanup-run
 trap 'worker_exit=$?; cleanup; if [[ "${cancellation_confirmed:-false}" == true ]]; then exit 0; else exit "$worker_exit"; fi' EXIT
@@ -145,7 +145,6 @@ fi
 artisan metadata </dev/null >"$run/attempt.json"
 max_bytes=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["max_bytes"])' <"$run/attempt.json")
 [[ "$max_bytes" =~ ^[0-9]+$ ]]
-image=$(sudo -n docker image inspect --format '{{.Id}}' arcane-imap-worker:2.326)
 failure=login_failed
 mapfile -t ips < <(timeout 15 python3 - "$source_host" "$source_port" "$dest_host" 993 <<'PY'
 import ipaddress
@@ -176,21 +175,8 @@ run_phase() {
     shift
     local logfile="$run/$phase.log" rc=0
     failure="${phase}_failed"
-    python3 worker/run-phase.py "$request_id" "$attempt_id" "$name" "$run" "$phase" sudo -n docker run --rm --name "$name" --label arcane.mail-migrator.worker=true --init --network none --read-only --cap-drop ALL \
-        --security-opt no-new-privileges --user "$uid:$gid" --pids-limit 48 \
-        --memory 384m --cpus 1 --log-driver none \
-        --add-host "$source_host:127.0.0.1" --add-host "$dest_host:127.0.0.1" \
-        --tmpfs "/var/tmp:rw,noexec,nosuid,nodev,uid=$uid,gid=$gid,mode=0700,size=64m" \
-        --mount "type=bind,src=$run/imap0.sock,dst=/relay0.sock,readonly" \
-        --mount "type=bind,src=$run/imap1.sock,dst=/relay1.sock,readonly" \
-        --mount "type=bind,src=$run/source-credentials,dst=/source-credentials,readonly" \
-        --mount "type=bind,src=$d/destination,dst=/destination-password,readonly" \
-        --entrypoint /bin/sh "$image" -ec '
-            socat TCP4-LISTEN:1993,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/relay0.sock &
-            socat TCP4-LISTEN:2993,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/relay1.sock &
-            sleep .3
-            exec imapsync "$@"
-        ' imapsync \
+    python3 worker/run-phase.py "$request_id" "$attempt_id" "$name" "$run" "$phase" \
+        python3 worker/runtime.py run "$name" "$run" "$d/destination" "$source_host" "$dest_host" \
         --host1 "$source_host" --port1 1993 --user1 "$source_user" \
         "${source_auth_args[@]}" "${source_tls_args[@]}" \
         --sslargs1 SSL_verify_mode=1 --sslargs1 SSL_verifycn_scheme=imap \

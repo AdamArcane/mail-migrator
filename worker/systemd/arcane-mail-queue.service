@@ -1,0 +1,20 @@
+[Unit]
+Description=Laravel migration queue listener
+After=network-online.target
+
+[Service]
+Type=simple
+User=deploy
+WorkingDirectory=/home/deploy/arcane-mail-migrator
+RuntimeDirectory=arcane-imap-secrets
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+# listen reloads application code for each job, appropriate for development.
+ExecStart=/bin/bash /home/deploy/arcane-mail-migrator/bin/console queue:listen database --queue=migrations --sleep=3 --tries=1 --timeout=25400
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=25500
+
+[Install]
+WantedBy=multi-user.target

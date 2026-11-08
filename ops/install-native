@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Install service configuration only; never replace .env or application data.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $(id -u) != 0 ]] || { echo 'Run as the checkout owner; sudo is used for service installation.' >&2; exit 1; }
+php_version=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
+fpm="/usr/sbin/php-fpm$php_version"
+[[ -x "$fpm" && -x /usr/sbin/nginx && -x /usr/bin/bwrap ]]
+command -v imapsync >/dev/null
+[[ "$(imapsync --version)" == 2.326 ]] || { echo 'Install imapsync 2.326 before enabling native workers.' >&2; exit 1; }
+mkdir -p bootstrap/cache storage/framework/{views,sessions,cache/data} storage/logs
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+python3 - "$PWD" "$(id -un)" "$fpm" "$stage" <<'PY'
+import pathlib, re, sys
+root, user, fpm, stage = sys.argv[1:]
+if not re.fullmatch(r'/[A-Za-z0-9_./-]+', root) or not re.fullmatch(r'[A-Za-z0-9_-]+', user):
+    raise SystemExit('Checkout path and user must be safe for systemd configuration.')
+for source in [*pathlib.Path('ops/native').glob('*'), *pathlib.Path('worker/systemd').glob('*.service'),
+               *pathlib.Path('worker/systemd').glob('*.timer')]:
+    text = source.read_text().replace('@ROOT@', root).replace('@USER@', user).replace('@PHP_FPM@', fpm)
+    text = text.replace('/home/deploy/arcane-mail-migrator', root).replace('User=deploy', 'User=' + user)
+    (pathlib.Path(stage) / source.name).write_text(text)
+PY
+sudo install -d -m 755 /etc/arcane-mail-migrator
+sudo install -m 644 "$stage/nginx.conf" "$stage/php-fpm.conf" /etc/arcane-mail-migrator/
+sudo install -m 644 "$stage/"*.service "$stage/"*.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+echo 'Native configuration installed. Data migration and service startup are separate; see docs/native-development.md.'
