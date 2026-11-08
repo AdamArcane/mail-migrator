@@ -30,7 +30,7 @@
     @forelse ($jobs as $job)
         @php
             $active = \Illuminate\Support\Carbon::parse($job->expires_at)->isFuture();
-            $fresh = $job->google_authorized_email && $job->google_token_expires_at && \Illuminate\Support\Carbon::parse($job->google_token_expires_at)->gt(now()->addMinutes(5));
+            $fresh = \App\Support\GoogleCredentials::usable($job);
             [$label, $tone] = ! $active ? ['Expired or revoked', 'neutral'] : match ($job->status) {
                 'awaiting_authorization' => ['Awaiting authorization', 'neutral'],
                 'awaiting_start' => $fresh ? ['Ready for setup', 'ready'] : ['Authorization needed', 'attention'],

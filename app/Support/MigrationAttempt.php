@@ -6,15 +6,44 @@ use Illuminate\Support\Facades\DB;
 
 final class MigrationAttempt
 {
-    // Longer than the runner's four bounded phases and systemd's 15-minute limit.
-    public static function record(string $id, string $requestId): void
+    public static function record(string $id, string $requestId, ?array $limits = null): void
     {
+        $request = DB::table('migration_requests')->where('id', $requestId)->first();
+        $limits ??= WorkerLimits::forRequest($request);
+        $hardDeadline = now()->addSeconds($limits['max_seconds']);
         DB::table('migration_attempts')->insert([
             'id' => $id, 'request_id' => $requestId,
-            'scope' => DB::table('migration_requests')->where('id', $requestId)->value('test_job_scope'),
-            'status' => 'running', 'started_at' => now(), 'deadline_at' => now()->addMinutes(20),
+            'scope' => $request->test_job_scope, 'connection_id' => $request->google_connection_id,
+            'limits' => json_encode($limits, JSON_THROW_ON_ERROR),
+            'status' => 'running', 'started_at' => now(), 'hard_deadline_at' => $hardDeadline,
+            'deadline_at' => now()->addSeconds(min(WorkerLimits::LEASE_SECONDS, $limits['max_seconds'])),
+            'last_heartbeat_at' => now(),
         ]);
         DB::table('migration_requests')->where('id', $requestId)->update(['active_attempt_id' => $id]);
+    }
+
+    public static function live(string $id, string $requestId): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('migration_attempts')->where('id', $id)->where('request_id', $requestId)
+            ->where('status', 'running')->where('deadline_at', '>', now())->where('hard_deadline_at', '>', now())
+            ->whereExists(fn ($request) => $request->selectRaw('1')->from('migration_requests')
+                ->where('migration_requests.id', $requestId)->where('active_attempt_id', $id)
+                ->where('migration_requests.status', 'test_running')->where('expires_at', '>', now())
+                ->where(fn ($source) => $source->where('google_oauth', false)->orWhereColumn('expected_source_email', 'google_authorized_email'))
+                ->where(fn ($connection) => $connection
+                    ->whereColumn('google_connection_id', 'migration_attempts.connection_id')
+                    ->orWhere(fn ($legacy) => $legacy->whereNull('google_connection_id')->whereNull('migration_attempts.connection_id'))));
+    }
+
+    public static function heartbeat(string $id, string $requestId, ?string $phase = null): bool
+    {
+        $query = self::live($id, $requestId);
+        $attempt = $query->first(['hard_deadline_at']);
+        if ($attempt === null) {
+            return false;
+        }
+        $deadline = now()->addSeconds(WorkerLimits::LEASE_SECONDS)->min(\Illuminate\Support\Carbon::parse($attempt->hard_deadline_at));
+        return $query->update(['deadline_at' => $deadline, 'last_heartbeat_at' => now(), 'phase' => $phase]) === 1;
     }
 
     public static function recover(): int
@@ -24,7 +53,7 @@ final class MigrationAttempt
                 ->where('deadline_at', '<=', now())->get();
             foreach ($attempts as $attempt) {
                 DB::table('migration_requests')->where('id', $attempt->request_id)
-                    ->where('active_attempt_id', $attempt->id)->where('status', 'test_running')->update([
+                    ->where('active_attempt_id', $attempt->id)->where('status', 'test_running')->update(GoogleCredentials::clear() + [
                         'status' => 'test_failed', 'test_failure_reason' => 'interrupted',
                         'google_token' => null, 'google_token_expires_at' => null,
                         'destination_password' => null, 'updated_at' => now(),

@@ -6,4 +6,6 @@ return [
     // Legacy migration fallback; this is not an authorization allowlist.
     'test_google_sources' => env('MIGRATOR_TEST_GOOGLE_SOURCES', ''),
     'test_destinations' => env('MIGRATOR_TEST_DESTINATIONS', '{}'),
+    'worker_max_run_seconds' => env('MIGRATOR_WORKER_MAX_RUN_SECONDS', 21600),
+    'worker_max_bytes' => env('MIGRATOR_WORKER_MAX_BYTES', 52428800),
 ];

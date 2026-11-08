@@ -114,9 +114,12 @@ fi
 if [[ -n "$s" ]]; then
     artisan claim </dev/null
     claimed=true
-    source_token="$s/source.oauth-token"
+    mkdir "$run/source-credentials"
+    source_token="$run/source-credentials/access-token"
+    install -m 600 -- "$s/source.oauth-token" "$source_token"
 else
-    source_token="$run/source-token"
+    mkdir "$run/source-credentials"
+    source_token="$run/source-credentials/access-token"
     scope_hash=$(printf '%s' "$scope" | sha256sum | cut -d ' ' -f1)
     if ! artisan "${ARCANE_CLAIM_ACTION:-claim-google}" --scope-hash="$scope_hash" </dev/null >"$run/claim"; then
         echo 'Could not claim the queued Google migration.' >&2
@@ -131,6 +134,9 @@ else
     rm -f -- "$run/claim"
     private_file "$source_token"
 fi
+artisan metadata </dev/null >"$run/attempt.json"
+max_bytes=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["max_bytes"])' <"$run/attempt.json")
+[[ "$max_bytes" =~ ^[0-9]+$ ]]
 image=$(sudo -n docker image inspect --format '{{.Id}}' arcane-imap-worker:2.326)
 source_host=imap.gmail.com
 failure=login_failed
@@ -157,19 +163,18 @@ for ((i=0; i<40; i++)); do
 done
 [[ -S "$run/imap0.sock" && -S "$run/imap1.sock" ]]
 run_phase() {
-    artisan check </dev/null
     local phase=$1
     shift
     local logfile="$run/$phase.log" rc=0
     failure="${phase}_failed"
-    timeout 180 sudo -n docker run --rm --name "$name" --label arcane.mail-migrator.worker=true --init --network none --read-only --cap-drop ALL \
+    python3 worker/run-phase.py "$request_id" "$attempt_id" "$name" "$run" "$phase" sudo -n docker run --rm --name "$name" --label arcane.mail-migrator.worker=true --init --network none --read-only --cap-drop ALL \
         --security-opt no-new-privileges --user "$uid:$gid" --pids-limit 48 \
         --memory 384m --cpus 1 --log-driver none \
         --add-host "$source_host:127.0.0.1" --add-host "$dest_host:127.0.0.1" \
         --tmpfs "/var/tmp:rw,noexec,nosuid,nodev,uid=$uid,gid=$gid,mode=0700,size=64m" \
         --mount "type=bind,src=$run/imap0.sock,dst=/relay0.sock,readonly" \
         --mount "type=bind,src=$run/imap1.sock,dst=/relay1.sock,readonly" \
-        --mount "type=bind,src=$source_token,dst=/source-token,readonly" \
+        --mount "type=bind,src=$run/source-credentials,dst=/source-credentials,readonly" \
         --mount "type=bind,src=$d/destination,dst=/destination-password,readonly" \
         --entrypoint /bin/sh "$image" -ec '
             socat TCP4-LISTEN:1993,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/relay0.sock &
@@ -178,7 +183,7 @@ run_phase() {
             exec imapsync "$@"
         ' imapsync \
         --host1 "$source_host" --port1 1993 --user1 "$source_user" \
-        --oauthaccesstoken1 /source-token --ssl1 \
+        --oauthaccesstoken1 /source-credentials/access-token --ssl1 \
         --sslargs1 SSL_verify_mode=1 --sslargs1 SSL_verifycn_scheme=imap \
         --sslargs1 "SSL_verifycn_name=$source_host" --sslargs1 "SSL_hostname=$source_host" \
         --host2 "$dest_host" --port2 2993 --user2 "$dest_user" \
@@ -186,10 +191,12 @@ run_phase() {
         --sslargs2 SSL_verify_mode=1 --sslargs2 SSL_verifycn_scheme=imap \
         --sslargs2 "SSL_verifycn_name=$dest_host" --sslargs2 "SSL_hostname=$dest_host" \
         "${folder_args[@]}" --noautomap --noexpunge1 --noexpunge2 --noresyncflags \
-        --nolog --noreleasecheck --nosslcheck --exitwhenover 52428800 \
-        "$@" </dev/null >"$logfile" 2>&1 || rc=$?
+        --nolog --noreleasecheck --nosslcheck --exitwhenover "$max_bytes" \
+        "$@" </dev/null 9>&- >"$logfile" 2>&1 || rc=$?
+    if [[ -f "$run/failure-reason" ]]; then failure=$(cat "$run/failure-reason"); fi
     printf '%s exit: %s\n' "$phase" "$rc"
     if ((rc != 0)); then
+        if ((rc == 118)); then failure=transfer_limit; fi
         grep -Eo 'EXIT_[A-Z0-9_]+|Unknown option|certificate verify failed|Connection refused|unable to open|AUTHENTICATIONFAILED' "$logfile" | sort -u || true
         return "$rc"
     fi

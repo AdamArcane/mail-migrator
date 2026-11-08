@@ -4,8 +4,7 @@
 @section('brand', '')
 @section('content')
 @php
-    $freshConsent = $job->google_token_expires_at
-        && \Illuminate\Support\Carbon::parse($job->google_token_expires_at)->gt(now()->addMinutes(5));
+    $freshConsent = \App\Support\GoogleCredentials::usable($job);
     $state = $job->status === 'awaiting_start' && ! $freshConsent ? 'reconnect' : $job->status;
 
     [$label, $detail, $tone] = match ($state) {
@@ -29,12 +28,13 @@
     <div class="migration-summary">
         <div class="migration-heading">
             <h1 id="migration-title">Mail migration</h1>
-            <span class="migration-status migration-status--{{ $tone }}">{{ $label }}</span>
+            <span data-migration-status class="migration-status migration-status--{{ $tone }}">{{ $label }}</span>
         </div>
-        <p>{{ $detail }}</p>
+        <p data-migration-detail>{{ $detail }}</p>
+        @include('migration-progress', ['compact' => true])
     </div>
     @if (in_array($state, ['awaiting_authorization', 'reconnect', 'awaiting_start', 'test_requested', 'test_running'], true))
-        <div class="migration-actions">
+        <div data-migration-actions class="migration-actions">
             @if (in_array($state, ['awaiting_authorization', 'reconnect', 'awaiting_start', 'test_requested'], true))
                 <a class="button" href="{{ $invite }}" target="_blank" rel="noopener noreferrer">
                     {{ $state === 'awaiting_authorization' ? 'Connect Google' : 'Reconnect Google' }}

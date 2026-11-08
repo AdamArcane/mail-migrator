@@ -11,6 +11,9 @@ enum TestFailure: string
     case RerunFailed = 'rerun_failed';
     case VerificationFailed = 'verification_failed';
     case Interrupted = 'interrupted';
+    case AuthorizationFailed = 'authorization_failed';
+    case TimeLimit = 'time_limit';
+    case TransferLimit = 'transfer_limit';
 
     public function guidance(): string
     {
@@ -22,6 +25,9 @@ enum TestFailure: string
             self::RerunFailed => 'The copy ran, but the verification rerun could not finish.',
             self::VerificationFailed => 'The rerun did not verify matching folders with zero new copies.',
             self::Interrupted => 'The worker stopped without recording a completed result.',
+            self::TransferLimit => 'The migration reached its configured transfer-size limit. Messages already copied remain on the destination. Ask the operator to review the limit, then reconnect and retry.',
+            self::TimeLimit => 'The migration reached its configured runtime limit. Review the result before retrying the remaining work.',
+            self::AuthorizationFailed => 'Google access could not be renewed. Ask the recipient to reconnect before reviewing and retrying the migration.',
         };
     }
 }

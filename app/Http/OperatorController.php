@@ -6,6 +6,8 @@ use App\Support\GoogleImapFolders;
 use App\Support\MigrationDestination;
 use App\Support\SourceFolders;
 use App\Support\SourceMailbox;
+use App\Support\GoogleCredentials;
+use App\Support\TokenRefreshFailure;
 use App\Support\TestInvitation;
 use App\Support\TestJobScope;
 use Illuminate\Database\Query\Builder;
@@ -29,9 +31,10 @@ final class OperatorController
         return response()->view('operator', [
             'jobs' => DB::table('migration_requests')->where('google_oauth', true)
                 ->latest('created_at')->limit(30)->select([
-                    'id', 'name', 'status', 'expires_at', 'google_token_expires_at', 'google_authorized_email', 'expected_source_email',
+                    'id', 'name', 'status', 'expires_at', 'google_token_expires_at', 'google_authorized_email', 'expected_source_email', 'google_refresh_token_expires_at',
                     'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'test_failure_reason',
-                ])->selectRaw('operator_invitation_token IS NOT NULL AS has_operator_links')->get(),
+                ])->selectRaw('operator_invitation_token IS NOT NULL AS has_operator_links')
+                ->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->get(),
             'enabled' => GoogleConsentController::enabled() && config('migrator.start_policy') === 'manual',
         ], headers: [
             'Content-Security-Policy' => self::POLICY,
@@ -60,39 +63,50 @@ final class OperatorController
     {
         $this->authorize($request);
         $job = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
-            ->first([
+            ->select([
                 'id', 'name', 'status', 'start_policy', 'expires_at', 'google_authorized_email',
                 'google_token_expires_at', 'test_job_scope', 'test_failure_reason', 'expected_source_email',
-                'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied',
-            ]);
+                'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'google_refresh_token_expires_at',
+            ])->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->first();
         abort_if($job === null, 404);
 
+        $retryScope = \App\Support\MigrationRetry::scope($id);
         $active = Carbon::parse($job->expires_at)->isFuture();
-        $fresh = $job->google_authorized_email && $job->google_token_expires_at
-            && Carbon::parse($job->google_token_expires_at)->gt(now()->addMinutes(5));
+        $fresh = GoogleCredentials::usable($job);
         $enabled = config('migrator.start_policy') === 'manual' && $job->start_policy === 'manual';
         $sourceApproved = SourceMailbox::valid($job->expected_source_email)
             && SourceMailbox::matches($job->expected_source_email, $job->google_authorized_email);
         $folders = null;
         $sourceReviewToken = null;
+        $credentialError = null;
         if ($active && $fresh && $enabled && $sourceApproved && $job->status === 'awaiting_start') {
-            $eligible = $this->readyToStart($id, now());
-            $connection = $eligible->first(['google_authorized_email', 'google_token', 'source_folders']);
-            if ($connection !== null && $connection->google_authorized_email === $job->google_authorized_email) {
-                $sourceReviewToken = SourceMailbox::reviewToken($id, $connection);
-                $folders = $this->discoverFolders($eligible, $connection, $imap, $request->boolean('refresh_folders'));
+            try {
+                $connection = app(GoogleCredentials::class)->fresh($id);
+                $eligible = $this->readyToStart($id, now());
+                if ($connection->google_authorized_email === $job->google_authorized_email) {
+                    $sourceReviewToken = SourceMailbox::reviewToken($id, $connection);
+                    $folders = $this->discoverFolders($eligible, $connection, $imap, $request->boolean('refresh_folders'));
+                }
+            } catch (TokenRefreshFailure $error) {
+                $fresh = ! $error->permanent;
+                $credentialError = $error->permanent
+                    ? 'Google authorization needs to be renewed. Ask the recipient to reconnect.'
+                    : 'Google authorization could not be renewed right now. Refresh setup to try again.';
             }
         }
 
         return response()->view('operator-setup', [
+            'progress' => \App\Support\MigrationProgress::forRequest($id),
             'attempts' => DB::table('migration_attempts')->where('request_id', $id)->orderByDesc('started_at')->get(),
             'job' => $job,
-            'scope' => TestJobScope::decode($job->test_job_scope),
+            'retryScope' => $retryScope,
+            'scope' => $retryScope ?? TestJobScope::decode($job->test_job_scope),
             'active' => $active,
             'fresh' => $fresh,
             'enabled' => $enabled,
             'sourceApproved' => $sourceApproved,
             'sourceReviewToken' => $sourceReviewToken,
+            'credentialError' => $credentialError,
             'destinations' => TestJobScope::destinations(),
             'savedDestinations' => $this->savedDestinations(),
             'folders' => $folders === null ? null : SourceFolders::tree($folders),
@@ -147,13 +161,20 @@ final class OperatorController
         abort_unless(config('migrator.start_policy') === 'manual', 409);
         $now = now();
         $eligible = $this->readyToStart($id, $now);
-        $connection = $eligible->first(['google_authorized_email', 'google_token', 'source_folders']);
+        $connection = $eligible->first(['google_authorized_email', 'google_token', 'source_folders', 'google_connection_id']);
         $source = $connection->google_authorized_email ?? null;
         abort_unless($source !== null, 409, 'This request needs fresh Google consent or has already started.');
         $review = $request->input('source_review_token');
         abort_unless(is_string($review) && hash_equals(SourceMailbox::reviewToken($id, $connection), $review),
             409, 'The mailbox connection changed. Reopen setup and review the connected mailbox before starting.');
         abort_unless(SourceMailbox::valid($source), 409, 'Reconnect the source mailbox before continuing.');
+        try {
+            $connection = app(GoogleCredentials::class)->fresh($id);
+        } catch (TokenRefreshFailure $error) {
+            abort($error->permanent ? 409 : 503, $error->getMessage());
+        }
+        abort_unless(hash_equals(SourceMailbox::reviewToken($id, $connection), $review),
+            409, 'The mailbox connection changed. Reopen setup before starting.');
         $folders = $this->discoverFolders($eligible, $connection, $imap);
         abort_if($folders === null, 409, 'Could not check the source folders. Reopen setup and refresh the list.');
         $selectable = [];
@@ -161,6 +182,21 @@ final class OperatorController
             if ($folder['selectable'] && SourceFolders::validName($folder['name'])) {
                 $selectable[$folder['name']] = true;
             }
+        }
+
+        // A retry reuses the immutable attempted scope, regardless of submitted fields.
+        $retryScope = \App\Support\MigrationRetry::scope($id);
+        if ($retryScope !== null) {
+            abort_unless(SourceMailbox::matches($source, $retryScope['source']), 409, 'Reconnect the original source mailbox.');
+            $account = ($retryScope['managed_destination'] ?? false)
+                ? $this->savedDestinations()->first(fn ($candidate) => $candidate->host === $retryScope['destination_host'] && $candidate->login === $retryScope['destination'])
+                : null;
+            $request->merge([
+                'folders' => $retryScope['folders'],
+                'destination' => ($retryScope['managed_destination'] ?? false) ? ($account ? 'saved:'.$account->id : 'new') : $retryScope['destination'],
+                'host' => $retryScope['destination_host'], 'login' => $retryScope['destination'],
+                'save_destination' => false,
+            ]);
         }
 
         $destinations = TestJobScope::destinations();
@@ -196,7 +232,8 @@ final class OperatorController
         DB::transaction(function () use ($id, $connection, $scope, $encrypted, $save): void {
             $now = now();
             $updated = $this->readyToStart($id, $now)
-                ->where('google_token', $connection->google_token)->where('source_folders', $connection->source_folders)
+                ->where('google_token', $connection->google_token)->where('google_connection_id', $connection->google_connection_id)
+                ->where('source_folders', $connection->source_folders)
                 ->update([
                     'test_job_scope' => json_encode($scope, JSON_THROW_ON_ERROR),
                     'destination_password' => $encrypted,
@@ -209,7 +246,7 @@ final class OperatorController
                 MigrationDestination::save($scope['destination_host'], $scope['destination'], $encrypted);
             }
         });
-        $request->session()->flash('operator_notice', 'Migration queued. The worker will pick it up shortly.');
+        $request->session()->flash('operator_notice', $retryScope !== null ? 'Migration queued to resume with the original destination and folders.' : 'Migration queued. The worker will pick it up shortly.');
 
         return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
     }
@@ -223,7 +260,8 @@ final class OperatorController
         $updated = DB::table('migration_requests')->where('id', $id)
             ->where('google_oauth', true)->where('start_policy', 'manual')
             ->where('status', 'test_failed')->where('expires_at', '>', $now)
-            ->update([
+            ->update(GoogleCredentials::clear() + [
+                'google_connection_id' => null,
                 'status' => 'awaiting_authorization',
                 'authorized_at' => null,
                 'google_authorized_email' => null,
@@ -247,11 +285,10 @@ final class OperatorController
 
     private function readyToStart(string $id, Carbon $now): Builder
     {
-        return DB::table('migration_requests')->where('id', $id)
+        return GoogleCredentials::whereUsable(DB::table('migration_requests')->where('id', $id)
             ->where('google_oauth', true)->where('start_policy', 'manual')
             ->whereColumn('google_authorized_email', 'expected_source_email')
-            ->where('status', 'awaiting_start')->where('expires_at', '>', $now)
-            ->whereNotNull('google_token')->where('google_token_expires_at', '>', $now->copy()->addMinutes(5));
+            ->where('status', 'awaiting_start')->where('expires_at', '>', $now));
     }
 
     private function discoverFolders(

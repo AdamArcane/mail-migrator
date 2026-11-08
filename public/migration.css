@@ -133,3 +133,7 @@ button:disabled { opacity: .55; cursor: default; }
     .copy-field input { width: 100%; }
     .operator-ui .form-actions button { width: 100%; }
 }
+
+.migration-progress progress { display: block; width: 100%; height: 1rem; accent-color: #71303c; }
+.migration-progress:empty { display: none; }
+.migration-progress .progress-note { font-size: .875rem; color: #62666c; }

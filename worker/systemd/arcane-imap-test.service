@@ -11,4 +11,4 @@ RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
 WorkingDirectory=/home/deploy/arcane-mail-migrator
 ExecStart=/bin/bash /home/deploy/arcane-mail-migrator/worker/dispatch-test
-TimeoutStartSec=15min
+TimeoutStartSec=7h

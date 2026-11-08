@@ -182,7 +182,7 @@ final class ClientMigrationTest extends TestCase
         parse_str(parse_url($response->headers->get('Location'), PHP_URL_QUERY), $params);
         $this->assertSame('S256', $params['code_challenge_method']);
         $this->assertSame('https://localhost/oauth/google/callback', $params['redirect_uri']);
-        $this->assertSame('online', $params['access_type']);
+        $this->assertSame('offline', $params['access_type']);
 
         Http::fake([
             'oauth2.googleapis.com/token' => Http::response([
@@ -257,7 +257,7 @@ final class ClientMigrationTest extends TestCase
         $embed = '/embed/'.basename($job->link);
         $this->get($embed)->assertOk()->assertSee('Google authorization needed')
             ->assertSee('target="_blank"', false)
-            ->assertHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https://portal.arcanetechct.com");
+            ->assertHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https://portal.arcanetechct.com");
         $this->post($embed)->assertMethodNotAllowed();
         $this->get('/operator')->assertForbidden();
         $this->get('/operator', ['Tailscale-User-Login' => 'other@example.com'])->assertForbidden();
@@ -347,7 +347,8 @@ final class ClientMigrationTest extends TestCase
             $this->get('/invite/'.$token)->assertStatus(303);
             $google = $this->post('/migration/'.$id.'/google')->assertStatus(303);
             parse_str(parse_url($google->headers->get('Location'), PHP_URL_QUERY), $params);
-            $this->assertSame('select_account', $params['prompt']);
+            $this->assertContains('select_account', explode(' ', $params['prompt']));
+            $this->assertContains('consent', explode(' ', $params['prompt']));
             $this->assertArrayNotHasKey('login_hint', $params);
             $this->get('/oauth/google/callback?state='.$params['state'].'&code=fixture')->assertStatus(303);
             $this->get('/operator', $headers)->assertSee('Set up migration');
@@ -444,7 +445,7 @@ final class ClientMigrationTest extends TestCase
         config(['migrator.operator_login' => 'operator@example.com']);
         $headers = ['Tailscale-User-Login' => 'operator@example.com'];
         $job = $this->invite('manual', true);
-        DB::table('migration_requests')->where('id', $job->id)->update(['status' => 'test_running']);
+        DB::table('migration_requests')->where('id', $job->id)->update(['status' => 'test_running', 'expected_source_email' => 'original@example.com', 'google_authorized_email' => 'original@example.com']);
         \App\Support\MigrationAttempt::record($job->id, $job->id);
         $result = ['id' => $job->id, '--attempt' => $job->id, 'action' => 'failed'];
         $this->artisan('migrator:imap-test', $result + ['--reason' => 'raw worker output'])->assertExitCode(1);
@@ -461,7 +462,7 @@ final class ClientMigrationTest extends TestCase
             'test_failure_reason' => null, 'google_token' => null,
         ]);
         $this->get($job->link)->assertStatus(303);
-        $this->get('/migration/'.$job->id)->assertSee('Connect your Google mailbox');
+        $this->get('/migration/'.$job->id)->assertSee('Reconnect to resume your migration')->assertSee('original@example.com');
     }
 
     public function test_setup_lists_the_discovered_hierarchy_and_refreshes_without_queuing(): void
@@ -541,7 +542,7 @@ final class ClientMigrationTest extends TestCase
 
     private function review(string $id): array
     {
-        $connection = DB::table('migration_requests')->where('id', $id)->first(['google_authorized_email', 'google_token']);
+        $connection = DB::table('migration_requests')->where('id', $id)->first(['google_authorized_email', 'google_token', 'google_connection_id']);
         return ['source_review_token' => \App\Support\SourceMailbox::reviewToken($id, $connection)];
     }
 

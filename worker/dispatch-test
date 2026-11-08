@@ -25,4 +25,4 @@ flock -u 8
 exec 8>&-
 [[ -n "$id" ]] || exit 0
 [[ "$id" =~ ^[0-9a-f-]{36}$ ]]
-ARCANE_CLAIM_ACTION=claim-queued-google timeout --kill-after=30 900 bash worker/run-test "$id" </dev/null
+ARCANE_CLAIM_ACTION=claim-queued-google timeout --kill-after=30 25200 bash worker/run-test "$id" </dev/null

@@ -15,7 +15,7 @@
 
 ## Provider gates
 
-- Register separate test OAuth apps with exact HTTPS callback URLs. Implement one-use state bound to the session, provider, request and intended endpoint, PKCE with S256, and server-side code exchange. Verify the consented account against the expected test mailbox. Encrypt stored refresh tokens, scope access to the runner, and implement expiry, revocation and deletion. Test cross-request state substitution, replay, denial, expired tokens and revoked consent.
+- Register separate test OAuth apps with exact HTTPS callback URLs. Implement one-use state bound to the session, provider, request and intended endpoint, PKCE with S256, and server-side code exchange. Verify the consented mailbox identity and require operator review before starting. Encrypt stored refresh tokens, scope access to the runner, and implement expiry, revocation and deletion. Test cross-request state substitution, replay, denial, expired tokens and revoked consent.
 - Google IMAP uses SASL XOAUTH2 with the full Gmail mail scope. Confirm applicable Google verification and security assessment requirements before enabling external users. [Google IMAP OAuth documentation](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol)
 - Microsoft delegated IMAP uses `https://outlook.office.com/IMAP.AccessAsUser.All`. Validate supported account types, tenant consent, mailbox IMAP settings and refresh behavior using dedicated test accounts. [Microsoft IMAP OAuth documentation](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth)
 
@@ -48,8 +48,15 @@ phase checks require the same active attempt ID and an unexpired deadline.
 Migration details retain attempt history, scope, timestamps, sanitized failure
 guidance, and copy counts across reauthorization and retries.
 
-The dispatcher limits a run to 15 minutes; each IMAP phase remains limited to
-180 seconds. Attempts expire after 20 minutes. On each timer tick,
+Renewable Google jobs have a six-hour hard deadline by default, configured with
+`MIGRATOR_WORKER_MAX_RUN_SECONDS` (300..21600). The staging transfer cap remains
+50 MiB (`MIGRATOR_WORKER_MAX_BYTES`); this milestone does not enable unrestricted
+mailbox copies. Limits are saved with each attempt. Access-only legacy jobs remain
+limited to 15 minutes, shortened further when their access token expires sooner.
+Login checks have a 180-second limit. The worker renews a 180-second lease every
+30 seconds and records its current phase. Heartbeats cannot revive an expired
+lease or extend the hard deadline. The dispatcher and systemd add a seven-hour
+outer guard. On each timer tick,
 `migrator:next-test` marks expired attempts interrupted. Operators may also run
 `php artisan migrator:recover-tests`. Recovery never queues a retry: request
 fresh authorization and review the scope before manually starting again.
@@ -72,18 +79,73 @@ deadline recovery rather than an unfenced manual result update.
 
 Create a Google OAuth **Web application** client with the exact staging callback `/oauth/google/callback`. Configure `MIGRATOR_GOOGLE_CLIENT_ID` and `MIGRATOR_GOOGLE_CLIENT_SECRET` in the private environment, then recreate the app container. There is no app-side source mailbox allowlist or required default account. If the Google project is in Testing or Internal mode, its audience rules still govern who can grant consent; configure those separately in Google Cloud. The legacy `worker/configure-google-web` helper can still load downloaded client settings, but any test-email settings it writes no longer restrict invitation account selection.
 
-Issue an invitation with `sudo docker compose exec -u www-data app php artisan migrator:invite --google`, or use **Create invitation** in the operator UI. Supply a name only. The recipient chooses a supported provider (currently Google), selects an account in Google's chooser, and grants mail access. The app obtains the verified mailbox address from Google's user-info response using the access token. It does not trust a browser-posted email address. Authorization returns to **Waiting for operator approval**; it never queues a copy. Laravel stores an encrypted, short-lived access token. Refresh tokens and long production mailbox runs remain separate work.
+Issue an invitation with `sudo docker compose exec -u www-data app php artisan migrator:invite --google`, or use **Create invitation** in the operator UI. Supply a name only. The recipient chooses a supported provider (currently Google), selects an account in Google's chooser, and grants mail access. The app obtains the verified mailbox address from Google's user-info response using the access token. It does not trust a browser-posted email address. Authorization returns to **Waiting for operator approval**; it never queues a copy. Laravel stores access and refresh tokens encrypted. New authorization requests use
+`access_type=offline` and `prompt=select_account consent`; existing access-only
+connections need one reconnect to obtain a refresh grant. Grants that return no
+refresh token retain the bounded legacy behavior. Google audience and grant
+expiry rules still apply. [Google offline access documentation](https://developers.google.com/identity/protocols/oauth2/web-server#offline)
 
-Enter the destination password with `bash worker/enter-credentials`, then start the copy with `bash worker/run-test REQUEST_ID DESTINATION_DIR`. The runner consumes the source token once into a private temporary file and removes it during cleanup. The regular invitation and three-argument runner remain available for the existing Desktop test workflow. Google authorization never starts a copy automatically.
+Enter the destination password with `bash worker/enter-credentials`, then start the copy with `bash worker/run-test REQUEST_ID DESTINATION_DIR`. The runner writes only the short-lived access token into a private temporary file
+and removes it during cleanup. Refresh tokens stay in the application database.
+The supervisor requests renewal before access expires and atomically replaces the
+access-token file in a read-only mounted directory; imapsync rereads this path on
+reconnect. Renewals verify the same mailbox identity, serialize with an expiring
+claim, and cannot overwrite a later connection. Invalid grants require fresh
+consent; temporary provider failures preserve the grant. Completion, failure,
+revocation, expiry and interrupted-attempt recovery delete the stored grant.
+[imapsync token-file behavior](https://imapsync.lamiral.info/FAQ.d/FAQ.XOAUTH2.txt) The regular invitation and three-argument runner remain available for the existing Desktop test workflow. Google authorization never starts a copy automatically.
 
 ## Invitation workflow
 
 Create a named invitation and share its direct URL or optional SuiteDash embed. The recipient chooses the provider and mailbox. Google is the only enabled provider; unsupported providers are not offered and are rejected by the authorization dispatcher. Provider names and authorization handlers are registered together in `SupportedSourceProviders`.
 
-After consent, open **Set up migration** and review the actual connected source. Choose the destination and folders, then click **Start migration**. A connection-review token binds the submitted form to that specific account and token, so an old setup page cannot approve a different or renewed connection. The worker separately verifies that the connection snapshot and approved scope still agree before consuming credentials. The legacy `expected_source_email` database column now stores the verified connection snapshot for this guard; it is not a preselected account constraint.
+After consent, open **Set up migration** and review the actual connected source. Choose the destination and folders, then click **Start migration**. A connection-review token binds the submitted form to that specific consent connection, so an old setup page cannot approve a reconnected account. Automatic token renewal preserves the review token. The worker separately verifies that the connection snapshot and approved scope still agree before consuming credentials. The legacy `expected_source_email` database column now stores the verified connection snapshot for this guard; it is not a preselected account constraint.
 
-Every Google authorization uses `prompt=select_account` with no `login_hint`. Existing invitations, including those with an old preselected address, allow the recipient to choose a different account. `MIGRATOR_TEST_GOOGLE_SOURCES` and `MIGRATOR_GOOGLE_TEST_EMAIL` no longer restrict consent. They remain readable only for historical data-migration compatibility. The deprecated CLI `--source` option is rejected with instructions to let the recipient choose during authorization.
+Every Google authorization uses `prompt=select_account consent` with no `login_hint`. Existing invitations, including those with an old preselected address, allow the recipient to choose a different account. `MIGRATOR_TEST_GOOGLE_SOURCES` and `MIGRATOR_GOOGLE_TEST_EMAIL` no longer restrict consent. They remain readable only for historical data-migration compatibility. The deprecated CLI `--source` option is rejected with instructions to let the recipient choose during authorization.
 
 Reconnect is available on direct and embedded invitations until the worker claims the request, including while queued and while consent is fresh. Reconnecting clears the old connection, approval, selected source/folder scope, folder cache and per-attempt destination credential; saved destination accounts and prior attempt history remain intact. Fresh consent records the newly selected mailbox and requires a new operator review. A running or completed attempt cannot be reauthorized through the client endpoint.
 
 Operators can enter a destination in the browser or choose a saved or VM-configured destination. For VM-configured accounts in `MIGRATOR_TEST_DESTINATIONS`, provision a private saved password before adding the account. The original host and login in `worker/mailboxes.local` use `~/.config/arcane-imap-worker/destination`. Other configured pairs use a filename beginning with `destination-` followed by the SHA-256 hex digest of the exact IMAP hostname, a newline, and the login (no trailing newline). Use mode `0600` and worker ownership. The web app never reads these files.
+
+## Message totals and live progress
+
+The successful dry-run summary supplies the estimated number of new messages to
+copy across the selected folders. Existing destination messages are excluded.
+During copying, the phase supervisor reads confirmed copy events from the private
+worker log and publishes numeric counts at most every five seconds. The final
+copy summary reconciles the count. Log text, folder names and message content are
+never sent through the progress command.
+
+The invitation, portal embed and operator detail page show the estimate, copied
+count, progress bar and a separate verification step. They refresh automatically
+while queued or running. Mail arriving after preview can change the actual count;
+the bar is bounded at 100% while the actual copied count remains visible. Empty
+runs avoid division by zero. Totals are unavailable for historical attempts run
+before this feature. Progress writes require the current, live attempt and the
+correct phase, cannot decrease a count or change a saved estimate, and never
+extend the worker lease. Retrying starts a fresh progress record.
+
+The deployed staging transfer cap was raised explicitly to 1 GiB after a run
+reached the initial 50 MiB cap. The example and fallback remain conservative.
+Exit 118 is recorded as `transfer_limit` and shown on all progress pages.
+
+Recipient invitation and embedded pages show a simple automatically updating
+status indicator. Message totals, copied counts, percentages and detailed failure
+guidance are shown only on operator detail pages. Prior-attempt progress is hidden
+while a recipient reconnects or a retry awaits approval; attempt history remains.
+
+After any worker attempt, reconnecting is a retry of that same source mailbox.
+The server validates the Google-verified email against the original saved attempt
+scope (or the verified legacy connection snapshot). Another mailbox is rejected
+without storing its credentials. Missing original identity requires operator
+review. Account changes remain available before the first worker claim; a new
+source after that requires a new invitation. Fresh consent still requires manual
+operator review before any copy resumes.
+
+Operator retries restore the destination and selected folders from the saved
+attempt scope. After same-mailbox reconnect, setup shows a read-only summary and
+Resume migration. Queueing revalidates those original folders and destination;
+submitted replacement fields cannot alter the resumed scope. Saved destination
+credentials are reused. A one-time destination password must be entered again
+because attempt credentials are cleared after use. The copy checks the existing
+destination and skips messages already present, then runs the normal verification.

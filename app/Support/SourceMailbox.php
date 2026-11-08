@@ -35,8 +35,23 @@ final class SourceMailbox
         return self::normalize($expected) !== null && self::normalize($expected) === self::normalize($connected);
     }
 
+    public static function retrySource(string $id): ?string
+    {
+        $attempt = \Illuminate\Support\Facades\DB::table('migration_attempts')->where('request_id', $id)->orderBy('started_at')->orderBy('id')->first(['scope']);
+        if ($attempt === null) {
+            return null;
+        }
+        $scope = TestJobScope::decode($attempt->scope);
+        $source = $scope['source'] ?? \Illuminate\Support\Facades\DB::table('migration_requests')->where('id', $id)->value('expected_source_email');
+        // Legacy unscoped attempts retain their verified connection snapshot.
+        // A missing identity must never reopen unrestricted account selection.
+        abort_unless(self::valid($source), 409, 'The original source mailbox needs operator review.');
+        return self::normalize($source);
+    }
+
     public static function reviewToken(string $id, object $connection): string
     {
-        return hash_hmac('sha256', $id."\0".$connection->google_authorized_email."\0".$connection->google_token, (string) config('app.key'));
+        $identity = $connection->google_connection_id ?? $connection->google_token;
+        return hash_hmac('sha256', $id."\0".$connection->google_authorized_email."\0".$identity, (string) config('app.key'));
     }
 }

@@ -1,0 +1,143 @@
+<?php
+
+namespace App\Support;
+
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+
+final class GoogleCredentials
+{
+    public static function clear(): array
+    {
+        return array_fill_keys([
+            'google_token', 'google_token_expires_at', 'google_refresh_token',
+            'google_refresh_token_expires_at', 'google_refresh_claim', 'google_refresh_claim_expires_at',
+        ], null);
+    }
+
+    public static function canRefresh(object $job): bool
+    {
+        $hasToken = $job->google_can_refresh ?? ! empty($job->google_refresh_token);
+        return $hasToken && (empty($job->google_refresh_token_expires_at)
+            || Carbon::parse($job->google_refresh_token_expires_at)->isFuture());
+    }
+
+    public static function usable(object $job): bool
+    {
+        return SourceMailbox::matches($job->expected_source_email ?? null, $job->google_authorized_email ?? null)
+            && (self::canRefresh($job) || (! empty($job->google_token_expires_at)
+                && Carbon::parse($job->google_token_expires_at)->gt(now()->addMinutes(5))));
+    }
+
+    public static function whereUsable(Builder $query): Builder
+    {
+        return $query->where(fn ($valid) => $valid
+            ->where(fn ($access) => $access->whereNotNull('google_token')->where('google_token_expires_at', '>', now()->addMinutes(5)))
+            ->orWhere(fn ($refresh) => $refresh->whereNotNull('google_refresh_token')
+                ->where(fn ($expires) => $expires->whereNull('google_refresh_token_expires_at')->orWhere('google_refresh_token_expires_at', '>', now()))));
+    }
+
+    private static function eligible(string $id, ?string $attempt): Builder
+    {
+        $query = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
+            ->where('expires_at', '>', now())->whereColumn('expected_source_email', 'google_authorized_email');
+        if ($attempt === null) {
+            return $query->whereIn('status', ['awaiting_start', 'test_requested']);
+        }
+        return $query->where('status', 'test_running')->where('active_attempt_id', $attempt)
+            ->whereExists(fn ($active) => $active->selectRaw('1')->from('migration_attempts')
+                ->where('migration_attempts.id', $attempt)->whereColumn('migration_attempts.request_id', 'migration_requests.id')
+                ->whereColumn('migration_attempts.connection_id', 'migration_requests.google_connection_id')
+                ->where('migration_attempts.status', 'running')->where('deadline_at', '>', now())->where('hard_deadline_at', '>', now()));
+    }
+
+    public function fresh(string $id, ?string $attempt = null): object
+    {
+        $eligible = self::eligible($id, $attempt);
+        $job = $eligible->first();
+        if ($job === null || ! SourceMailbox::valid($job->google_authorized_email)) {
+            throw new TokenRefreshFailure(true);
+        }
+        if ($job->google_token !== null && $job->google_token_expires_at !== null
+            && Carbon::parse($job->google_token_expires_at)->gt(now()->addMinutes(5))) {
+            return $job;
+        }
+        if (! self::canRefresh($job) || $job->google_connection_id === null) {
+            throw new TokenRefreshFailure(true);
+        }
+        $claim = (string) Str::uuid();
+        $updated = (clone $eligible)->where('google_connection_id', $job->google_connection_id)
+            ->where('google_refresh_token', $job->google_refresh_token)
+            ->where(fn ($available) => $available->whereNull('google_refresh_claim_expires_at')->orWhere('google_refresh_claim_expires_at', '<=', now()))
+            ->update(['google_refresh_claim' => $claim, 'google_refresh_claim_expires_at' => now()->addMinute()]);
+        if ($updated !== 1) {
+            throw new TokenRefreshFailure(false);
+        }
+
+        try {
+            $response = Http::asForm()->timeout(12)->withoutRedirecting()->post('https://oauth2.googleapis.com/token', [
+                'client_id' => config('google-oauth.client_id'), 'client_secret' => config('google-oauth.client_secret'),
+                'grant_type' => 'refresh_token', 'refresh_token' => Crypt::decryptString($job->google_refresh_token),
+            ]);
+            if (! $response->successful()) {
+                throw new TokenRefreshFailure($response->json('error') === 'invalid_grant');
+            }
+            $token = $response->json();
+            if (! is_string($token['access_token'] ?? null) || ! preg_match('/^\S+$/D', $token['access_token'])
+                || ! is_int($token['expires_in'] ?? null) || $token['expires_in'] <= 60
+                || (isset($token['scope']) && (! is_string($token['scope']) || ! in_array('https://mail.google.com/', explode(' ', $token['scope']), true)))
+                || (isset($token['refresh_token']) && (! is_string($token['refresh_token']) || ! preg_match('/^\S+$/D', $token['refresh_token'])))
+                || (isset($token['refresh_token_expires_in']) && (! is_int($token['refresh_token_expires_in']) || $token['refresh_token_expires_in'] <= 0))) {
+                throw new TokenRefreshFailure(true);
+            }
+            $identity = Http::withToken($token['access_token'])->timeout(12)->withoutRedirecting()->get('https://openidconnect.googleapis.com/v1/userinfo');
+            if (! $identity->successful()) {
+                throw new TokenRefreshFailure(false);
+            }
+            if ($identity->json('email_verified') !== true || ! is_string($identity->json('email'))
+                || ! SourceMailbox::matches($job->google_authorized_email, $identity->json('email'))) {
+                throw new TokenRefreshFailure(true);
+            }
+            $values = [
+                'google_token' => Crypt::encryptString($token['access_token']),
+                'google_token_expires_at' => now()->addSeconds(min($token['expires_in'], 3600) - 30),
+                'google_refresh_claim' => null, 'google_refresh_claim_expires_at' => null, 'updated_at' => now(),
+            ];
+            if (isset($token['refresh_token'])) {
+                $values['google_refresh_token'] = Crypt::encryptString($token['refresh_token']);
+            }
+            if (isset($token['refresh_token_expires_in'])) {
+                $values['google_refresh_token_expires_at'] = now()->addSeconds($token['refresh_token_expires_in']);
+            }
+            $saved = self::eligible($id, $attempt)->where('google_connection_id', $job->google_connection_id)
+                ->where('google_refresh_claim', $claim)->where('google_refresh_claim_expires_at', '>', now())->update($values);
+            if ($saved !== 1) {
+                throw new TokenRefreshFailure(true);
+            }
+            return self::eligible($id, $attempt)->where('google_connection_id', $job->google_connection_id)->first()
+                ?? throw new TokenRefreshFailure(true);
+        } catch (\Throwable $error) {
+            $failure = $error instanceof TokenRefreshFailure ? $error : new TokenRefreshFailure(false);
+            $values = $failure->permanent ? self::clear() : ['google_refresh_claim' => null, 'google_refresh_claim_expires_at' => null];
+            if ($failure->permanent && $job->status !== 'test_running') {
+                $values += ['status' => 'awaiting_start', 'queued_at' => null, 'destination_password' => null];
+            }
+            // Never invalidate a new connection that replaced this one during I/O.
+            DB::table('migration_requests')->where('id', $id)->where('google_connection_id', $job->google_connection_id)
+                ->where('google_refresh_claim', $claim)->update($values + ['updated_at' => now()]);
+            throw $failure;
+        }
+    }
+
+    public static function purgeExpired(): void
+    {
+        DB::table('migration_requests')->where('expires_at', '<=', now())->update(self::clear());
+        DB::table('migration_requests')->where('google_refresh_token_expires_at', '<=', now())->update([
+            'google_refresh_token' => null, 'google_refresh_token_expires_at' => null,
+        ]);
+    }
+}

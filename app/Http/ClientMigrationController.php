@@ -30,11 +30,14 @@ final class ClientMigrationController
 
     public function status(Request $request, string $id): Response
     {
+        $job = $this->authorizedJob($request, $id);
         return response()->view('client', [
-            'job' => $this->authorizedJob($request, $id),
+            'job' => $job,
+            'progress' => \App\Support\MigrationProgress::forRequest($id),
             'providers' => self::PROVIDERS,
             'provider' => null,
             'supportedProviders' => SupportedSourceProviders::labels(),
+            'retrySource' => $job->google_oauth ? \App\Support\SourceMailbox::retrySource($id) : null,
         ]);
     }
 
@@ -90,7 +93,10 @@ final class ClientMigrationController
         $job = DB::table('migration_requests')
             ->where('id', $id)
             ->where('expires_at', '>', now())
-            ->first();
+            ->select(['id', 'status', 'start_policy', 'google_oauth', 'mock_provider',
+                'google_authorized_email', 'expected_source_email', 'google_token_expires_at',
+                'google_refresh_token_expires_at'])
+            ->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->first();
 
         abort_if($job === null, 404);
 

@@ -3,6 +3,7 @@
 namespace App\Http;
 
 use App\Support\SourceMailbox;
+use Illuminate\Support\Str;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,6 +28,7 @@ final class GoogleConsentController
         abort_unless(self::enabled() && $request->session()->get('migration_id') === $id, 404);
         $job = $this->eligible($id)->first(['id']);
         abort_if($job === null, 404);
+        $retrySource = SourceMailbox::retrySource($id);
         $state = bin2hex(random_bytes(32));
         $verifier = bin2hex(random_bytes(32));
         // Race the worker claim atomically. A reconnect withdraws any queued
@@ -34,12 +36,16 @@ final class GoogleConsentController
         $updated = $this->eligible($id)->update([
             'google_state_hash' => hash('sha256', $state),
             'status' => 'awaiting_authorization', 'queued_at' => null, 'authorized_at' => null,
-            'google_authorized_email' => null, 'expected_source_email' => null, 'google_token' => null,
+            'google_authorized_email' => null, 'expected_source_email' => $retrySource, 'google_token' => null,
+            'google_connection_id' => null, 'google_refresh_token' => null,
+            'google_refresh_token_expires_at' => null, 'google_refresh_claim' => null,
+            'google_refresh_claim_expires_at' => null,
             'test_job_scope' => null,
             'google_token_expires_at' => null, 'source_folders' => null,
             'destination_password' => null, 'updated_at' => now(),
         ]);
         abort_unless($updated === 1, 404);
+        $request->session()->forget('google_errors.'.$id);
         $request->session()->put('google_flow', [
             'id' => $id,
             'state' => $state,
@@ -55,8 +61,8 @@ final class GoogleConsentController
             'state' => $state,
             'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '='),
             'code_challenge_method' => 'S256',
-            'access_type' => 'online',
-            'prompt' => 'select_account',
+            'access_type' => 'offline',
+            'prompt' => 'select_account consent',
         ], encoding_type: PHP_QUERY_RFC3986), 303);
     }
 
@@ -83,7 +89,7 @@ final class GoogleConsentController
 
         $code = $request->query('code');
         if ($request->query->has('error') || ! is_string($code) || $code === '') {
-            $request->session()->flash('google_error', 'Google authorization was declined or incomplete.');
+            $request->session()->put('google_errors.'.$id, 'Google authorization was declined or incomplete.');
 
             return $redirect;
         }
@@ -95,8 +101,14 @@ final class GoogleConsentController
         }
 
         if ($token === null) {
-            $request->session()->flash('google_error', 'Google authorization failed. Choose a Google mailbox and grant the requested mail access.');
+            $request->session()->put('google_errors.'.$id, 'Google authorization failed. Choose a Google mailbox and grant the requested mail access.');
 
+            return $redirect;
+        }
+
+        $retrySource = SourceMailbox::retrySource($id);
+        if ($retrySource !== null && ! SourceMailbox::matches($retrySource, $token['email'])) {
+            $request->session()->put('google_errors.'.$id, 'That Google account was not connected. To resume this migration, sign in with '.$retrySource.'. No messages were transferred from the selected account.');
             return $redirect;
         }
 
@@ -108,6 +120,9 @@ final class GoogleConsentController
             'destination_password' => null,
             'authorized_at' => $now,
             'google_authorized_email' => $token['email'],
+            'google_connection_id' => (string) Str::uuid(),
+            'google_refresh_token' => isset($token['refresh_token']) ? Crypt::encryptString($token['refresh_token']) : null,
+            'google_refresh_token_expires_at' => isset($token['refresh_token_expires_in']) ? $now->copy()->addSeconds($token['refresh_token_expires_in']) : null,
             // Connection snapshot for operator review and subsequent worker claims.
             'expected_source_email' => $token['email'],
             'test_job_scope' => null,
@@ -117,6 +132,7 @@ final class GoogleConsentController
             'updated_at' => $now,
         ]);
 
+        $request->session()->forget('google_errors.'.$id);
         return $redirect;
     }
 
@@ -141,7 +157,9 @@ final class GoogleConsentController
             || ! is_int($token['expires_in'] ?? null)
             || $token['expires_in'] <= 60
             || ! is_string($token['scope'] ?? null)
-            || ! in_array(self::MAIL_SCOPE, explode(' ', $token['scope']), true)) {
+            || ! in_array(self::MAIL_SCOPE, explode(' ', $token['scope']), true)
+            || (isset($token['refresh_token']) && (! is_string($token['refresh_token']) || ! preg_match('/^\S+$/D', $token['refresh_token'])))
+            || (isset($token['refresh_token_expires_in']) && (! is_int($token['refresh_token_expires_in']) || $token['refresh_token_expires_in'] <= 0))) {
             return null;
         }
 
@@ -152,6 +170,7 @@ final class GoogleConsentController
         return $identity->successful() && $identity->json('email_verified') === true
             && is_string($email) && SourceMailbox::valid($email)
             ? ['email' => SourceMailbox::normalize($email), 'access_token' => $token['access_token'], 'expires_in' => $token['expires_in']]
+                + array_intersect_key($token, array_flip(['refresh_token', 'refresh_token_expires_in']))
             : null;
     }
 

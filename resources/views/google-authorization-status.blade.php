@@ -1,6 +1,6 @@
 @php
-    $fresh = \App\Support\SourceMailbox::matches($job->expected_source_email, $job->google_authorized_email) && $job->google_token_expires_at
-        && \Illuminate\Support\Carbon::parse($job->google_token_expires_at)->gt(now()->addMinutes(5));
+    $retrySource = $retrySource ?? null;
+    $fresh = \App\Support\GoogleCredentials::usable($job);
 @endphp
 
 @if ($job->status === 'test_requested')
@@ -15,7 +15,10 @@
         <p>You're done. An Arcane Tech operator will start the migration.</p>
     </section>
 @else
-    @if ($job->status === 'awaiting_start')
+    @if ($retrySource)
+        <h2>Reconnect to resume your migration</h2>
+        <p>Reconnect <strong>{{ $retrySource }}</strong> to continue this migration. A different mailbox requires a new invitation.</p>
+    @elseif ($job->status === 'awaiting_start')
         <section class="notice notice-action" aria-labelledby="google-status">
             <h2 id="google-status">Reconnect your Google mailbox</h2>
             <p>Reconnect to confirm your Google mailbox so the operator can start the migration.</p>
@@ -30,7 +33,7 @@
 @if (in_array($job->status, ['awaiting_authorization', 'awaiting_start', 'test_requested'], true))
     @if ($job->status === 'test_requested')
         <p>Reconnecting removes this request from the queue. An operator must approve it again before it can start.</p>
-    @elseif ($fresh)
+    @elseif ($fresh && ! $retrySource)
         <p>You can reconnect to choose a different Google mailbox until the migration starts.</p>
     @endif
     @if (isset($invite))
@@ -41,6 +44,10 @@
     @else
         <form method="post" action="{{ route('migration.provider.authorize', ['id' => $job->id], false) }}" target="_blank" rel="noopener">
             @csrf
+            @if ($retrySource)
+                <input type="hidden" name="provider" value="google">
+                <p>Google mailbox: <strong>{{ $retrySource }}</strong></p>
+            @else
             <div class="form-field">
                 <label for="source-provider">Source provider</label>
                 <select id="source-provider" name="provider" required>
@@ -49,7 +56,8 @@
                     @endforeach
                 </select>
             </div>
-            <button type="submit">{{ $job->status !== 'awaiting_authorization' ? 'Reconnect Google mailbox' : 'Authorize Google mailbox' }} (opens in a new tab)</button>
+            @endif
+            <button type="submit">{{ $retrySource || $job->status !== 'awaiting_authorization' ? 'Reconnect Google mailbox' : 'Authorize Google mailbox' }} (opens in a new tab)</button>
         </form>
     @endif
 @endif

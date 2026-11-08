@@ -15,6 +15,8 @@
     @endif
     <section class="operator-card form-card" aria-labelledby="setup-heading">
         <h2 id="setup-heading">Migration setup</h2>
+        @include('migration-progress')
+        @if ($credentialError)<p class="notice notice-action" role="alert">{{ $credentialError }}</p>@endif
         <p><strong>Connected source mailbox:</strong> {{ $job->google_authorized_email ?? 'Waiting for the recipient to choose and authorize a mailbox' }}</p>
         @if (! $active)
             <p>This invitation has expired or been revoked.</p>
@@ -26,6 +28,36 @@
             <p>Reconnect the source mailbox before continuing.</p>
         @elseif ($job->status === 'awaiting_start' && ! $enabled)
             <p>Manual start is unavailable.</p>
+        @elseif ($job->status === 'awaiting_start' && $retryScope !== null)
+            @php
+                $resumeAccount = ($retryScope['managed_destination'] ?? false) ? $savedDestinations->first(
+                    fn ($account) => $account->host === $retryScope['destination_host'] && $account->login === $retryScope['destination']
+                ) : null;
+            @endphp
+            <h3>Resume migration</h3>
+            <p>The original destination and folders are saved. Already-copied messages will be checked and skipped.</p>
+            <p><strong>Destination:</strong> {{ $retryScope['destination'] }} · {{ $retryScope['destination_host'] }}</p>
+            <p><strong>Folders:</strong> {{ implode(', ', array_map(\App\Support\SourceFolders::displayName(...), $retryScope['folders'])) }}</p>
+            <form method="post" action="{{ route('operator.start', ['id' => $job->id], false) }}">
+                @csrf
+                <input type="hidden" name="source_review_token" value="{{ $sourceReviewToken }}">
+                @if (($retryScope['managed_destination'] ?? false) && ! $resumeAccount)
+                    <div class="form-field">
+                        <label for="resume-password">Destination password</label>
+                        <input id="resume-password" type="password" name="password" required autocomplete="off">
+                        <p class="field-hint">This password was used once and cleared after the previous attempt. Enter it again to resume.</p>
+                        @error('password')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                    </div>
+                @endif
+                @foreach ($errors->get('folders.*') as $messages)
+                    @foreach ($messages as $message)<p class="field-error" role="alert">{{ $message }}</p>@endforeach
+                @endforeach
+                @if ($folders === null)
+                    <p role="alert">Could not check the original source folders. Refresh setup to try again.</p>
+                @else
+                    <button type="submit">Resume migration</button>
+                @endif
+            </form>
         @elseif ($job->status === 'awaiting_start')
             <p><a href="{{ route('operator.setup', ['id' => $job->id, 'refresh_folders' => 1], false) }}">Refresh source folders</a></p>
             @if ($folders === null)
@@ -126,6 +158,10 @@
                 @php($attemptScope = \App\Support\TestJobScope::decode($attempt->scope))
                 <article>
                     <p><strong>{{ ucfirst($attempt->status) }}</strong> · Started {{ $attempt->started_at }} UTC</p>
+                    @if ($attempt->status === 'running' && $attempt->phase)
+                        <p>Current step: {{ ['login' => 'Checking connections', 'preview' => 'Previewing migration', 'copy' => 'Copying messages', 'rerun' => 'Verifying migration'][$attempt->phase] ?? 'Working' }}</p>
+                        <p>Last activity {{ $attempt->last_heartbeat_at }} UTC · Runtime limit {{ $attempt->hard_deadline_at }} UTC</p>
+                    @endif
                     @if ($attempt->finished_at)<p>Finished {{ $attempt->finished_at }} UTC</p>@endif
                     @if ($attemptScope)
                         <p>{{ $attemptScope['destination'] }} · {{ $attemptScope['destination_host'] }}</p>

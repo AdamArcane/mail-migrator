@@ -51,7 +51,8 @@ final class SourceMailboxTest extends TestCase
         $this->get('/migration/'.$job->id)->assertOk()->assertSee('Source provider');
         $response = $this->post('/migration/'.$job->id.'/authorize', ['provider' => 'google'])->assertStatus(303);
         parse_str(parse_url($response->headers->get('Location'), PHP_URL_QUERY), $query);
-        $this->assertSame('select_account', $query['prompt']);
+        $this->assertContains('select_account', explode(' ', $query['prompt']));
+        $this->assertContains('consent', explode(' ', $query['prompt']));
         $this->assertArrayNotHasKey('login_hint', $query);
         $this->assertSessionMissingAccountHint();
         return $query;
@@ -127,6 +128,32 @@ final class SourceMailboxTest extends TestCase
             ->expectsOutput('second-token')->assertExitCode(0);
     }
 
+    public function test_offline_consent_stores_refresh_secret_encrypted_and_reconnect_removes_it(): void
+    {
+        $job = $this->invitation();
+        $flow = $this->startConsent($job);
+        $this->assertSame('offline', $flow['access_type']);
+        Http::fake([
+            'oauth2.googleapis.com/token' => Http::response([
+                'access_token' => 'access-fixture', 'expires_in' => 3600,
+                'refresh_token' => 'private-refresh-fixture', 'refresh_token_expires_in' => 7200,
+                'scope' => 'openid email https://mail.google.com/',
+            ]),
+            'openidconnect.googleapis.com/v1/userinfo' => Http::response(['email' => self::SECOND, 'email_verified' => true]),
+        ]);
+        $this->get('/oauth/google/callback?state='.$flow['state'].'&code=fixture')->assertStatus(303);
+        $connection = DB::table('migration_requests')->where('id', $job->id)->first();
+        $this->assertNotSame('private-refresh-fixture', $connection->google_refresh_token);
+        $this->assertSame('private-refresh-fixture', Crypt::decryptString($connection->google_refresh_token));
+        $this->assertNotNull($connection->google_connection_id);
+        $this->get('/migration/'.$job->id)->assertOk()->assertDontSee('private-refresh-fixture');
+        $this->get('/operator/requests/'.$job->id, self::HEADERS)->assertOk()->assertDontSee('private-refresh-fixture');
+        $this->startConsent($job);
+        $this->assertDatabaseHas('migration_requests', [
+            'id' => $job->id, 'google_refresh_token' => null, 'google_connection_id' => null,
+        ]);
+    }
+
     public function test_provider_validation_does_not_invalidate_an_existing_connection(): void
     {
         $job = $this->invitation();
@@ -179,6 +206,92 @@ final class SourceMailboxTest extends TestCase
         $this->assertSame(self::SECOND, json_decode($scope, true)['source']);
     }
 
+    public function test_attempt_without_recoverable_original_identity_cannot_select_a_new_mailbox(): void
+    {
+        $job = $this->invitation();
+        \App\Support\MigrationAttempt::record((string) Str::uuid(), $job->id,
+            ['max_seconds' => 900, 'max_bytes' => 1, 'renewable' => false]);
+        $this->get('/invite/'.Crypt::decryptString($job->operator_invitation_token))->assertStatus(303);
+        $this->get('/migration/'.$job->id)->assertConflict();
+        $this->post('/migration/'.$job->id.'/authorize', ['provider' => 'google'])->assertConflict();
+        Http::assertNothingSent();
+    }
+
+    public function test_retry_rejects_a_different_mailbox_and_accepts_the_original_without_auto_start(): void
+    {
+        $job = $this->invitation();
+        $this->connect($job, self::FIRST);
+        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $this->review($job->id), self::HEADERS)->assertStatus(303);
+        $scope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
+        $attempt = (string) Str::uuid();
+        $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim-queued-google', '--attempt' => $attempt, '--scope-hash' => hash('sha256', $scope)])->assertExitCode(0);
+        $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'failed', '--attempt' => $attempt, '--reason' => 'transfer_limit'])->assertExitCode(0);
+        $this->post('/operator/requests/'.$job->id.'/reauthorize', [], self::HEADERS)->assertStatus(303);
+        $this->get('/migration/'.$job->id)->assertOk()->assertSee('Reconnect to resume')->assertSee(self::FIRST)->assertDontSee('Source provider')->assertDontSee('choose a different Google mailbox');
+        $start = function () use ($job) {
+            $response = $this->post('/migration/'.$job->id.'/authorize', ['provider' => 'google'])->assertStatus(303);
+            parse_str(parse_url($response->headers->get('Location'), PHP_URL_QUERY), $query);
+            return $query;
+        };
+        $flow = $start();
+        $this->fakeGoogle(self::SECOND, 'wrong-account-token');
+        $this->get('/oauth/google/callback?state='.$flow['state'].'&code=fixture')->assertStatus(303)->assertSessionHas('google_errors.'.$job->id);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'awaiting_authorization', 'google_authorized_email' => null, 'google_token' => null, 'google_refresh_token' => null]);
+        $this->get('/migration/'.$job->id)->assertOk()->assertSee('That Google account was not connected.')->assertSee(self::FIRST)->assertSee('role="alert"', false)->assertSee('data-poll="true"', false);
+        // An intervening background request or page refresh must not consume the error.
+        $this->get('/embed/'.Crypt::decryptString($job->operator_invitation_token))->assertOk();
+        $this->get('/migration/'.$job->id)->assertOk()->assertSee('That Google account was not connected.');
+        $another = $this->invitation();
+        $this->get('/invite/'.Crypt::decryptString($another->operator_invitation_token))->assertStatus(303);
+        $this->get('/migration/'.$another->id)->assertOk()->assertDontSee('That Google account was not connected.');
+        $this->get('/invite/'.Crypt::decryptString($job->operator_invitation_token))->assertStatus(303);
+        $this->get('/oauth/google/callback?state='.$flow['state'].'&code=fixture')->assertNotFound();
+        $flow = $start();
+        $this->get('/migration/'.$job->id)->assertOk()->assertDontSee('That Google account was not connected.');
+        $this->fakeGoogle(strtoupper(self::FIRST), 'same-account-token');
+        $this->get('/oauth/google/callback?state='.$flow['state'].'&code=fixture')->assertStatus(303);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'awaiting_start', 'google_authorized_email' => self::FIRST, 'queued_at' => null]);
+        $this->assertNull(session('google_errors.'.$job->id));
+        $this->assertSame(self::FIRST, SourceMailbox::retrySource($job->id));
+        $this->get('/migration/'.$job->id)->assertDontSee('choose a different Google mailbox');
+        $this->get('/operator/requests/'.$job->id, self::HEADERS)->assertOk()->assertSee('Resume migration')
+            ->assertSee('Selected folder')->assertSee('destination@example.com')->assertDontSee('name="folders[]"', false)->assertDontSee('id="destination"', false);
+        $this->post('/operator/requests/'.$job->id.'/start', $this->review($job->id) + [
+            'destination' => 'wrong@example.com', 'folders' => ['Wrong folder'],
+        ], self::HEADERS)->assertStatus(303);
+        $this->assertSame(json_decode($scope, true), json_decode(DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope'), true));
+        $this->post('/migration/'.$job->id.'/authorize', ['provider' => 'google'])->assertStatus(303);
+        $this->assertSame(self::FIRST, SourceMailbox::retrySource($job->id));
+    }
+
+    public function test_resume_of_one_time_destination_only_requires_its_password_again(): void
+    {
+        $job = $this->invitation();
+        $this->connect($job, self::FIRST);
+        $this->post('/operator/requests/'.$job->id.'/start', $this->review($job->id) + [
+            'destination' => 'new', 'host' => 'mx.example.com', 'login' => 'original-user',
+            'password' => 'one-time-password', 'folders' => ['Selected folder'],
+        ], self::HEADERS)->assertStatus(303);
+        $scope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
+        $attempt = (string) Str::uuid();
+        $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim-queued-google', '--attempt' => $attempt, '--scope-hash' => hash('sha256', $scope)])->assertExitCode(0);
+        $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'failed', '--attempt' => $attempt])->assertExitCode(0);
+        $this->post('/operator/requests/'.$job->id.'/reauthorize', [], self::HEADERS)->assertStatus(303);
+        $response = $this->post('/migration/'.$job->id.'/authorize', ['provider' => 'google'])->assertStatus(303);
+        parse_str(parse_url($response->headers->get('Location'), PHP_URL_QUERY), $flow);
+        $this->fakeGoogle(self::FIRST);
+        $this->get('/oauth/google/callback?state='.$flow['state'].'&code=fixture')->assertStatus(303);
+        $this->get('/operator/requests/'.$job->id, self::HEADERS)->assertOk()->assertSee('Resume migration')->assertSee('original-user')->assertSee('Destination password')->assertDontSee('name="folders[]"', false);
+        $this->post('/operator/requests/'.$job->id.'/start', $this->review($job->id), self::HEADERS)->assertSessionHasErrors('password');
+        $this->post('/operator/requests/'.$job->id.'/start', $this->review($job->id) + [
+            'password' => 'fresh-password', 'host' => 'wrong.example.com', 'login' => 'wrong-user', 'save_destination' => true,
+        ], self::HEADERS)->assertStatus(303);
+        $queued = DB::table('migration_requests')->where('id', $job->id)->first();
+        $this->assertSame(json_decode($scope, true), json_decode($queued->test_job_scope, true));
+        $this->assertSame('fresh-password', Crypt::decryptString($queued->destination_password));
+        $this->assertDatabaseCount('saved_destinations', 0);
+    }
+
     public function test_old_invitation_address_and_deployment_default_do_not_lock_account_selection(): void
     {
         $job = $this->invitation();
@@ -199,7 +312,7 @@ final class SourceMailboxTest extends TestCase
             $flow = $this->startConsent($job);
             $this->fakeGoogle($email, 'fixture-token', $verified, $scope);
             $callback = '/oauth/google/callback?state='.$flow['state'].'&code=fixture';
-            $this->get($callback)->assertStatus(303)->assertSessionHas('google_error');
+            $this->get($callback)->assertStatus(303)->assertSessionHas('google_errors.'.$job->id);
             $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'awaiting_authorization',
                 'google_token' => null, 'google_authorized_email' => null]);
             $this->get($callback)->assertNotFound();
