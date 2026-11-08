@@ -1,4 +1,4 @@
-@extends('migration-layout')
+@extends('operator-layout')
 @section('title', 'Migrations')
 @section('body-class', 'operator-ui')
 @section('content')
@@ -8,8 +8,6 @@
         <p>Create invitations, track authorization, and start migrations.</p>
     </div>
     <div class="form-actions">
-        <a class="button button-secondary" href="{{ route('admin.settings', absolute: false) }}">Admin settings</a>
-        <a class="button button-secondary" href="{{ route('operator.destinations', absolute: false) }}">Destinations</a>
         @if ($enabled)
             <a class="button" href="{{ route('operator.new', absolute: false) }}">Create invitation</a>
         @endif
@@ -18,9 +16,15 @@
 @if (session('operator_notice'))
     <p class="notice notice-success" role="status">{{ session('operator_notice') }}</p>
 @endif
+<form class="list-filters operator-card" method="get" action="{{ route('operator.index', absolute: false) }}" role="search">
+    <div><label for="migration-search">Search migrations</label><input id="migration-search" name="q" type="search" maxlength="120" value="{{ request('q') }}" placeholder="Name or connected mailbox"></div>
+    <div><label for="migration-filter">Status</label><select id="migration-filter" name="status"><option value="">All statuses</option>@foreach (\App\Support\MigrationPresentation::FILTERS as $value => $label)<option value="{{ $value }}" @selected(request('status') === $value)>{{ $label }}</option>@endforeach</select></div>
+    <button type="submit">Apply filters</button><a href="{{ route('operator.index', absolute: false) }}">Reset</a>
+</form>
+<div id="operator-results">
 <section class="operator-card" aria-labelledby="requests-heading">
 <div class="card-heading">
-    <h2 id="requests-heading">Recent requests</h2>
+    <h2 id="requests-heading">Migration requests</h2>
     <span class="live-label">Updates automatically</span>
 </div>
 <div class="table-wrap">
@@ -31,27 +35,12 @@
         @php
             $active = \Illuminate\Support\Carbon::parse($job->expires_at)->isFuture();
             $fresh = \App\Support\SourceConnection::usable($job);
-            [$label, $tone] = ! $active ? ['Expired or revoked', 'neutral'] : match ($job->status) {
-                'awaiting_authorization' => ['Awaiting authorization', 'neutral'],
-                'awaiting_start' => $fresh ? ['Ready for setup', 'ready'] : ['Authorization needed', 'attention'],
-                'preflight_requested' => ['Preflight queued', 'progress'],
-                'preflight_running' => ['Checking migration', 'progress'],
-                'preflight_ready' => ['Review preflight', 'ready'],
-                'preflight_failed' => ['Preflight needs review', 'attention'],
-                'test_requested' => ['Queued', 'progress'],
-                'test_running' => ['In progress', 'progress'],
-                'test_succeeded' => ['Complete', 'ready'],
-                'test_failed' => ['Needs review', 'attention'],
-                'cancel_requested' => ['Stopping', 'progress'],
-                'cancelled' => ['Cancelled', 'neutral'],
-                default => ['Pending', 'neutral'],
-            };
+            [$label, $tone] = \App\Support\MigrationPresentation::status($job);
         @endphp
         <tr role="row">
             <td role="cell">
-                <strong class="request-name">{{ $job->name ?: 'Unnamed migration' }}</strong>
+                <a class="request-name" href="{{ route('operator.setup', ['id' => $job->id], false) }}">{{ $job->name ?: 'Unnamed migration' }}</a>
                 @if ($job->google_authorized_email)<span class="field-hint">{{ $job->google_authorized_email }}</span>@endif
-                <code class="request-id">{{ $job->id }}</code>
             </td>
             <td role="cell"><span class="status-pill status-pill--{{ $tone }}">{{ $label }}</span></td>
             <td role="cell">
@@ -89,11 +78,17 @@
             </div></td>
         </tr>
     @empty
-        <tr role="row"><td role="cell" colspan="4">No migrations yet. Create an invitation to get started.</td></tr>
+        <tr role="row"><td role="cell" colspan="4">No migrations found. Create an invitation or adjust your filters.</td></tr>
     @endforelse
     </tbody>
 </table>
 </div>
 </section>
+<nav class="pagination" aria-label="Migration pages">
+    @if ($jobs->previousPageUrl())<a class="button button-secondary" href="{{ $jobs->previousPageUrl() }}">Previous</a>@endif
+    <span>Page {{ $jobs->currentPage() }} of {{ $jobs->lastPage() }}</span>
+    @if ($jobs->nextPageUrl())<a class="button button-secondary" href="{{ $jobs->nextPageUrl() }}">Next</a>@endif
+</nav>
+</div>
 <script src="/operator-status.js" defer></script>
 @endsection

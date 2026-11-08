@@ -1,5 +1,5 @@
 const refreshInterval = 5000;
-const requestRows = '#operator-requests';
+const requestRows = '#operator-results';
 
 async function refreshRequests() {
     try {

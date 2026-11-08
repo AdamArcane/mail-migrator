@@ -1,13 +1,14 @@
 @extends('migration-layout')
 @section('title', 'Connect IMAP mailbox')
 @section('content')
+    <p class="eyebrow">CONNECT YOUR MAILBOX</p>
     <h1>Connect your IMAP mailbox</h1>
     <p>Enter the IMAP settings from your current email provider. This only checks the connection. Arcane Tech must review and approve the migration before any messages are copied.</p>
     @if ($retryScope)
         <p>Resume the original mailbox: <strong>{{ $retryScope['source'] }}</strong> on <strong>{{ $retryScope['source_host'] }}</strong>. Enter its current password below.</p>
     @endif
     @error('source_connection')<p class="notice notice-action" role="alert">{{ $message }}</p>@enderror
-    <form method="post" action="{{ route('imap.save', ['id' => $id], false) }}">
+    <form class="recipient-form" method="post" action="{{ route('imap.save', ['id' => $id], false) }}">
         @csrf
         <input type="hidden" name="connection_nonce" value="{{ $nonce }}">
         @if ($retryScope)

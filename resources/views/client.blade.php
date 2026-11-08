@@ -1,6 +1,7 @@
 @extends('migration-layout')
 @section('title', 'Mail migration invitation')
 @section('content')
+    <p class="eyebrow">YOUR MAILBOX MIGRATION</p>
     <h1>{{ in_array($job->status, ['awaiting_authorization', 'awaiting_start'], true) ? 'Mail migration invitation' : 'Mail migration' }}</h1>
     @if (! $job->google_oauth && in_array($job->status, ['awaiting_authorization', 'awaiting_start'], true))
         <p>Connect your mailbox to get started. We’ll handle the migration after you connect.</p>
@@ -19,7 +20,7 @@
         @endif
     </div>
 
-    <div data-migration-status data-state="{{ $job->status }}">
+    <div class="recipient-status-card" data-migration-status data-state="{{ $job->status }}">
     @if ($job->google_oauth)
         @php
             $recipientStatus = \App\Support\RecipientStatus::for($job);

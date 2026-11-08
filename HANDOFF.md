@@ -2,6 +2,25 @@
 
 Updated November 8, 2026.
 
+## Product UI — deployed
+
+The approved Arcane Mail Migrator redesign is deployed. See docs/ui-design.md.
+Operator pages share responsive navigation; `/operator/overview` summarizes
+migration records, and `/operator` supports search, grouped status filters and
+pagination. Details show stages, scope before approval, cancellation and history.
+Recipient, IMAP, embed and error pages share matching branding. Follow-ups deployed
+white primary button text, removal of redundant back links, collapsed mobile
+hamburger navigation, and source-folder collapse/cascading selection with
+All/None/Invert controls. Folder DOM tests pass against deployed synthetic markup.
+
+116 Laravel tests / 1,722 assertions passed. Deployed with dispatch/notification
+pollers paused and no active migration under the worker lock, then restored both
+timers. Authenticated operator-page smoke checks and HTTPS health passed;
+notification settings and app-key fingerprints were unchanged. No schema changes,
+manual mailbox copies, recipient authorizations, test emails or Git push. Browser
+visual verification remains outstanding. App recreation clears browser sessions;
+recipients can reopen valid invitation links.
+
 ## Generic IMAP source — deployed
 
 The remaining comparison gaps are saved in [docs/roadmap.md](docs/roadmap.md).

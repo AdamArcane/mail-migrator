@@ -1,9 +1,8 @@
-@extends('migration-layout')
+@extends('operator-layout')
 @section('title', 'Destinations')
 @section('body-class', 'operator-ui')
 @section('content')
 <div class="operator-flow">
-    <a class="back-link" href="{{ route('operator.index', absolute: false) }}">← Migrations</a>
     <div class="page-heading">
         <div>
             <h1>Destinations</h1>

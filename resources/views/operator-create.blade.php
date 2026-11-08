@@ -1,9 +1,8 @@
-@extends('migration-layout')
+@extends('operator-layout')
 @section('title', 'Create invitation')
 @section('body-class', 'operator-ui')
 @section('content')
 <div class="operator-flow">
-    <a class="back-link" href="{{ route('operator.index', absolute: false) }}">← Migrations</a>
     <div class="page-heading">
         <div>
             <h1>Create invitation</h1>
@@ -26,7 +25,7 @@
                 </div>
             </form>
         @else
-            <p>Invitation creation is unavailable. Check the staging Google and manual start settings.</p>
+            <p>Invitation creation is unavailable. Check the source provider and manual start configuration.</p>
         @endif
     </section>
 </div>

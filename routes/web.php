@@ -31,6 +31,7 @@ Route::prefix('migration/{id}')->where(['id' => '[0-9a-f-]{36}'])->group(functio
 Route::get('/embed/{token}', EmbeddedInvitationController::class)
     ->where('token', '[a-f0-9]{64}')->name('invite.embed');
 
+Route::get('/operator/overview', [OperatorController::class, 'overview'])->name('operator.overview');
 Route::get('/operator', [OperatorController::class, 'index'])->name('operator.index');
 Route::get('/operator/settings', [AdminSettingsController::class, 'index'])->name('admin.settings');
 Route::get('/operator/settings/notifications', [AdminSettingsController::class, 'notifications'])->name('admin.notifications');

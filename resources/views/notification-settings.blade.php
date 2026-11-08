@@ -1,9 +1,8 @@
-@extends('migration-layout')
+@extends('operator-layout')
 @section('title', 'Email notifications')
 @section('body-class', 'operator-ui')
 @section('content')
 <div class="operator-flow settings-flow">
-    <a class="back-link" href="{{ route('admin.settings', absolute: false) }}">← Admin settings</a>
     <div class="page-heading"><div><h1>Email notifications</h1><p>Set up email delivery and choose which problems need your attention.</p></div></div>
     @if (session('operator_notice'))<p class="notice notice-success" role="status">{{ session('operator_notice') }}</p>@endif
     @if ($errors->any())

@@ -28,17 +28,43 @@ final class OperatorController
     {
         $this->authorize($request);
 
+        $input = $request->validate(['q' => ['nullable', 'string', 'max:120'], 'status' => ['nullable', Rule::in(array_keys(\App\Support\MigrationPresentation::FILTERS))]]);
+        $query = DB::table('migration_requests')->where('google_oauth', true);
+        $search = trim($input['q'] ?? '');
+        if ($search !== '') {
+            $query->where(fn (Builder $q) => $q->where('name', 'like', '%'.$search.'%')->orWhere('google_authorized_email', 'like', '%'.$search.'%'));
+        }
+        if ($status = $input['status'] ?? '') {
+            \App\Support\MigrationPresentation::filter($query, $status);
+        }
+
         return response()->view('operator', [
-            'jobs' => DB::table('migration_requests')->where('google_oauth', true)
-                ->latest('created_at')->limit(30)->select([
+            'jobs' => $query->latest('created_at')->orderBy('id')->select([
                     'id', 'name', 'status', 'expires_at', 'google_token_expires_at', 'google_authorized_email', 'expected_source_email', 'google_refresh_token_expires_at', 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login',
                     'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'test_failure_reason',
                 ])->selectRaw('operator_invitation_token IS NOT NULL AS has_operator_links')
-                ->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->selectRaw('imap_password IS NOT NULL AS imap_has_password')->get(),
+                ->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->selectRaw('imap_password IS NOT NULL AS imap_has_password')->paginate(20)->withQueryString(),
             'enabled' => \App\Support\SupportedSourceProviders::labels() !== [] && config('migrator.start_policy') === 'manual',
         ], headers: [
             'Content-Security-Policy' => self::POLICY,
+            'Cache-Control' => 'no-store',
         ]);
+    }
+
+    public function overview(Request $request): Response
+    {
+        $this->authorize($request);
+        $base = DB::table('migration_requests')->where('google_oauth', true);
+        $counts = [];
+        foreach (\App\Support\MigrationPresentation::FILTERS as $key => $label) {
+            $counts[$key] = \App\Support\MigrationPresentation::filter(clone $base, $key)->count();
+        }
+        return response()->view('operator-overview', [
+            'counts' => $counts,
+            'attention' => \App\Support\MigrationPresentation::filter(clone $base, 'attention')->latest('created_at')->limit(5)->get(['id', 'name', 'status']),
+            'activeJobs' => \App\Support\MigrationPresentation::filter(clone $base, 'active')->latest('created_at')->limit(5)->get(['id', 'name', 'status']),
+            'enabled' => \App\Support\SupportedSourceProviders::labels() !== [] && config('migrator.start_policy') === 'manual',
+        ], headers: ['Content-Security-Policy' => self::POLICY, 'Cache-Control' => 'no-store']);
     }
 
     public function destinations(Request $request): Response

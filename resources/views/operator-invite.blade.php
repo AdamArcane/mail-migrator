@@ -1,9 +1,8 @@
-@extends('migration-layout')
+@extends('operator-layout')
 @section('title', 'Invitation links')
 @section('body-class', 'operator-ui')
 @section('content')
 <div class="operator-flow">
-    <a class="back-link" href="{{ route('operator.index', absolute: false) }}">← Migrations</a>
     <div class="page-heading">
         <div>
             <h1>{{ $name }}</h1>
@@ -22,8 +21,8 @@
             </div>
         </div>
         <div class="form-field">
-            <label for="embed-url">SuiteDash iframe URL</label>
-            <p class="field-hint">Use this link in the portal’s iframe block.</p>
+            <label for="embed-url">Portal iframe URL</label>
+            <p class="field-hint">Use this link in a portal iframe block, including SuiteDash.</p>
             <div class="copy-field">
                 <input id="embed-url" type="url" readonly value="{{ $embed }}">
                 <button type="button" data-copy="embed-url">Copy iframe URL</button>

@@ -1,0 +1,9 @@
+<?php
+require dirname(__DIR__).'/vendor/autoload.php';
+$app = require dirname(__DIR__).'/bootstrap/app.php';
+$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+$mailboxes = [];
+foreach (['Projects', 'Projects/One', 'Projects/Group/Two', 'Projects/Group/Three', 'Other & "quoted"'] as $name) $mailboxes[] = ['name' => $name, 'delimiter' => '/', 'selectable' => true];
+$nodes = App\Support\SourceFolders::tree($mailboxes);
+$html = '<form><fieldset data-folder-picker><button type="button" data-folder-action="all">All</button><button type="button" data-folder-action="none">None</button><button type="button" data-folder-action="invert">Invert</button><p data-folder-count></p>'.view('source-folder-tree', ['nodes' => $nodes, 'selectedFolders' => ['Projects/One']])->render().'</fieldset></form>';
+echo $html;

@@ -1,25 +1,34 @@
-@extends('migration-layout')
+@extends('operator-layout')
 @section('title', 'Migration details')
 @section('body-class', 'operator-ui')
 @section('content')
-<div class="operator-flow">
-    <a class="back-link" href="{{ route('operator.index', absolute: false) }}">← Migrations</a>
+<div class="operator-flow migration-detail-flow">
     <div class="page-heading">
         <div>
             <h1>{{ $job->name ?: 'Unnamed migration' }}</h1>
-            <p>Review the connected mailbox and choose what to copy.</p>
+            <p>Follow the connection, setup, checks, and transfer for this migration.</p>
         </div>
     </div>
     @if (session('operator_notice'))
         <p class="notice notice-success" role="status">{{ session('operator_notice') }}</p>
     @endif
+    @include('migration-stages')
     <section class="operator-card form-card" aria-labelledby="setup-heading" data-migration-status data-state="{{ $job->status }}">
-        <h2 id="setup-heading">Migration setup</h2>
+        @php
+            [$statusLabel, $statusTone] = \App\Support\MigrationPresentation::status($job);
+        @endphp
+        <div class="detail-card-heading"><h2 id="setup-heading">{{ match (true) { str_starts_with($job->status, 'preflight_') => 'Preflight review', in_array($job->status, ['test_requested', 'test_running', 'test_succeeded', 'test_failed', 'cancel_requested', 'cancelled'], true) => 'Transfer & results', default => 'Migration setup' } }}</h2><span class="status-pill status-pill--{{ $statusTone }}">{{ $statusLabel }}</span></div>
         @include('migration-progress')
         @if ($credentialError)<p class="notice notice-action" role="alert">{{ $credentialError }}</p>@endif
         <p><strong>Connected source mailbox:</strong> {{ $job->google_authorized_email ?? 'Waiting for the recipient to choose and authorize a mailbox' }}</p>
         @if ($job->source_provider === 'imap' && $job->imap_host)
             <p><strong>Source server:</strong> {{ $job->imap_host }} · {{ strtoupper($job->imap_security) }} · Port {{ $job->imap_port }}</p>
+        @endif
+        @if ($scope !== null && $job->status !== 'awaiting_start')
+            <div class="scope-summary">
+                <p><strong>Migration destination:</strong> {{ $scope['destination'] }} · {{ $scope['destination_host'] }}</p>
+                <p><strong>Saved folders:</strong> {{ implode(', ', array_map(\App\Support\SourceFolders::displayName(...), $scope['folders'])) }}</p>
+            </div>
         @endif
         @if ($job->status === 'cancel_requested')
             <h3>Stopping migration</h3>
@@ -28,7 +37,7 @@
             <h3>Migration cancelled</h3>
             <p>The worker has stopped. Messages already copied remain on the destination.</p>
             <p>To resume, request a new source connection, review the original scope, run preflight and approve again.</p>
-        @elseif (! $active)
+        @elseif (! $active && $job->status !== 'test_succeeded')
             <p>This invitation has expired or been revoked.</p>
         @elseif ($job->status === 'awaiting_authorization')
             <p>Waiting for the recipient to connect their source mailbox.</p>
@@ -70,7 +79,7 @@
             @if (in_array($job->status, ['preflight_requested', 'preflight_ready'], true))
                 <form method="post" action="{{ route('operator.preflight.reset', ['id' => $job->id], false) }}">
                     @csrf
-                    <button type="submit">Review setup and repeat preflight</button>
+                    <button class="button button-secondary" type="submit">Review setup and repeat preflight</button>
                 </form>
             @endif
         @elseif ($job->status === 'awaiting_start' && $retryScope !== null)
@@ -158,9 +167,15 @@
                         <p class="field-hint">Leave this unchecked to use the new account only for this migration.</p>
                         @error('save_destination')<p class="field-error" role="alert">{{ $message }}</p>@enderror
                     </fieldset>
-                    <fieldset class="form-field folder-options">
+                    <fieldset class="form-field folder-options" data-folder-picker>
                         <legend>Source folders</legend>
-                        <p class="field-hint">Choose the folders to copy. Select each subfolder you want to include.</p>
+                        <p class="field-hint">Choose up to {{ \App\Support\SourceFolders::MAX_SELECTION }} folders. Selecting or clearing a parent applies to all its subfolders, including collapsed folders. You can adjust individual folders afterward.</p>
+                        <div class="folder-toolbar" role="group" aria-label="Folder selection">
+                            <button class="button button-secondary" type="button" data-folder-action="all">Select all</button>
+                            <button class="button button-secondary" type="button" data-folder-action="none">None</button>
+                            <button class="button button-secondary" type="button" data-folder-action="invert">Invert</button>
+                        </div>
+                        <p class="field-hint" data-folder-count role="status" aria-live="polite">Choose folders to include</p>
                         @include('source-folder-tree', ['nodes' => $folders])
                         @foreach (array_unique(array_merge($errors->get('folders'), ...array_values($errors->get('folders.*')))) as $message)
                             <p class="field-error" role="alert">{{ $message }}</p>
@@ -180,15 +195,11 @@
             } }}</p>
         @endif
         @if (in_array($job->status, [...\App\Support\MigrationCancellation::QUEUED, ...\App\Support\MigrationCancellation::RUNNING], true))
-            <form method="post" action="{{ route('operator.cancel', ['id' => $job->id], false) }}">
+            <form class="danger-zone" method="post" action="{{ route('operator.cancel', ['id' => $job->id], false) }}">
                 @csrf
                 <p>Cancellation stops future work and disconnects the source mailbox. Messages already copied remain on the destination. Resuming after cancellation requires reconnecting the source mailbox.</p>
-                <button type="submit">Cancel {{ str_starts_with($job->status, 'preflight_') ? 'preflight' : 'migration' }}</button>
+                <button class="button-danger" type="submit">Cancel {{ str_starts_with($job->status, 'preflight_') ? 'preflight' : 'migration' }}</button>
             </form>
-        @endif
-        @if ($scope !== null && $job->status !== 'awaiting_start')
-            <p><strong>Migration destination:</strong> {{ $scope['destination'] }} · {{ $scope['destination_host'] }}</p>
-            <p><strong>Saved folders:</strong> {{ implode(', ', array_map(\App\Support\SourceFolders::displayName(...), $scope['folders'])) }}</p>
         @endif
         @if ($job->test_rerun_copied !== null)
             <p>{{ number_format($job->test_messages_copied) }} copied · {{ number_format($job->test_messages_skipped) }} skipped · {{ number_format($job->test_rerun_copied) }} copied on rerun</p>
@@ -211,10 +222,9 @@
             @endif
         @endif
     </section>
-    @if ($attempts->isNotEmpty())
-        <section class="operator-card form-card" aria-labelledby="attempt-heading">
+    <section class="operator-card form-card attempt-history" data-attempt-history aria-labelledby="attempt-heading">
             <h2 id="attempt-heading">Attempt history</h2>
-            @foreach ($attempts as $attempt)
+            @forelse ($attempts as $attempt)
                 @php($attemptScope = \App\Support\TestJobScope::decode($attempt->scope))
                 <article>
                     <p><strong>{{ $attempt->kind === 'preflight' ? 'Preflight: ' : '' }}{{ ucfirst($attempt->status) }}</strong> · Started {{ $attempt->started_at }} UTC</p>
@@ -237,9 +247,12 @@
                         <p>{{ number_format($attempt->copied) }} copied · {{ number_format($attempt->skipped) }} skipped · {{ number_format($attempt->rerun_copied) }} copied on rerun</p>
                     @endif
                 </article>
-            @endforeach
-        </section>
-    @endif
+            @empty
+                <p class="field-hint">Checks and transfer attempts will appear here once started.</p>
+            @endforelse
+    </section>
+    <details class="technical-details"><summary>Migration reference</summary><code class="request-id">{{ $job->id }}</code></details>
 </div>
 <script src="/operator-destination.js" defer></script>
+<script src="/source-folder-picker.js" defer></script>
 @endsection

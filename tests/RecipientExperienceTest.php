@@ -162,4 +162,17 @@ final class RecipientExperienceTest extends TestCase
             $this->get('/migration/'.$job->id)->assertOk()->assertSee('data-poll="true"', false);
         }
     }
+    public function test_recipient_and_embed_use_branding_without_operator_navigation(): void
+    {
+        $job = $this->job();
+        $token = Crypt::decryptString($job->operator_invitation_token);
+        $this->get('/invite/'.$token)->assertStatus(303);
+        $this->get('/migration/'.$job->id)->assertOk()->assertSee('recipient-brand')
+            ->assertSee('Arcane Mail Migrator')->assertDontSee('aria-label="Main navigation"', false);
+        $this->get('/embed/'.$token)->assertOk()->assertDontSee('<header', false)
+            ->assertDontSee('<footer', false)->assertSee('target="_top"', false);
+        $this->get('/not-a-valid-page')->assertNotFound()->assertSee('recipient-brand')
+            ->assertSee('original invitation link')->assertDontSee('aria-label="Main navigation"', false);
+    }
+
 }
