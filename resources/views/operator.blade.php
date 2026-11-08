@@ -62,7 +62,7 @@
             </td>
             <td role="cell"><div class="row-actions">
                 @if ($active && $job->has_operator_links)
-                    <a class="button button-secondary" href="{{ route('operator.links', ['id' => $job->id], false) }}">View links</a>
+                    <a class="button button-secondary button-icon" href="{{ route('operator.links', ['id' => $job->id], false) }}" aria-label="View links" title="View links">@include('icons.link')</a>
                 @endif
                 @if ($enabled && $active && $job->status === 'awaiting_start' && $fresh)
                     <a class="button" href="{{ route('operator.setup', ['id' => $job->id], false) }}">Set up migration</a>

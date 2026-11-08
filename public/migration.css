@@ -323,3 +323,7 @@ body.workspace-ui { padding: 0; background: var(--canvas); color: var(--ink); fo
 @media (max-width: 700px) { .workspace-ui .folder-toggle { flex-basis: 44px; min-height: 44px; } .folder-toggle-spacer { flex-basis: 44px; } }
 
 .workspace-ui input[type="checkbox"], .recipient-ui input[type="checkbox"] { accent-color: var(--brand); }
+
+.workspace-ui .row-actions .button-icon { display: inline-flex; align-items: center; justify-content: center; width: 40px; min-height: 40px; padding: 0; flex-shrink: 0; }
+.button-icon svg { display: block; }
+@media (max-width: 700px) { .workspace-ui .row-actions .button-icon { width: 44px; min-height: 44px; } }
