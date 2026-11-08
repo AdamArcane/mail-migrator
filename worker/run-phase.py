@@ -136,6 +136,8 @@ def main():
     signal.signal(signal.SIGINT, stop_signal)
     try:
         limits = json.loads((run / 'attempt.json').read_text())
+        if limits.get('kind') == 'preflight' and phase not in ('login', 'preview'):
+            raise PhaseFailure('interrupted')
         hard_deadline = limits['hard_deadline']
         remaining = hard_deadline - time.time()
         if remaining <= 0:
@@ -161,9 +163,14 @@ def main():
         reader = ProgressReader(run / (phase + '.log'), phase)
         last_reported = None
         next_report = 0
+        next_control = 0
 
         def report_progress(force=False):
-            nonlocal next_report, last_reported
+            nonlocal next_report, last_reported, next_control
+            if force or time.monotonic() >= next_control:
+                next_control = time.monotonic() + 5
+                if artisan('check').returncode != 0:
+                    raise PhaseFailure('interrupted')
             if not force and time.monotonic() < next_report:
                 return
             next_report = time.monotonic() + 5

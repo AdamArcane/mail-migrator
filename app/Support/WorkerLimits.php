@@ -16,8 +16,8 @@ final class WorkerLimits
             || $maxBytes === false || $maxBytes < 1 || $maxBytes > 1099511627776) {
             throw new \RuntimeException('Invalid worker execution limits.');
         }
-        $renewable = (bool) ($request->google_oauth ?? false) && GoogleCredentials::canRefresh($request);
-        if (! $renewable) {
+        $renewable = (bool) ($request->google_oauth ?? false) && SourceConnection::canRefresh($request);
+        if (! $renewable && ! (SourceConnection::isImap($request) && SourceConnection::usable($request))) {
             $maxSeconds = min($maxSeconds, 900);
             if (! empty($request->google_token_expires_at)) {
                 $maxSeconds = max(1, min($maxSeconds, (int) now()->diffInSeconds(Carbon::parse($request->google_token_expires_at), false) - 60));

@@ -2,6 +2,7 @@
 
 use App\Http\ClientMigrationController;
 use App\Http\GoogleConsentController;
+use App\Http\ImapSourceController;
 use App\Http\EmbeddedInvitationController;
 use App\Http\OperatorController;
 use App\Http\AdminSettingsController;
@@ -15,6 +16,8 @@ Route::get('/oauth/google/callback', [GoogleConsentController::class, 'callback'
 
 Route::prefix('migration/{id}')->where(['id' => '[0-9a-f-]{36}'])->group(function (): void {
     Route::get('/', [ClientMigrationController::class, 'status'])->name('migration.status');
+    Route::get('/imap', [ImapSourceController::class, 'form'])->name('imap.form');
+    Route::post('/imap', [ImapSourceController::class, 'save'])->name('imap.save');
     Route::post('/google', [GoogleConsentController::class, 'start'])->name('google.start');
     Route::post('/authorize', [ClientMigrationController::class, 'authorizeProvider'])->name('migration.provider.authorize');
     Route::get('/mock/{provider}', [ClientMigrationController::class, 'consent'])
@@ -41,7 +44,11 @@ Route::get('/operator/requests/{id}', [OperatorController::class, 'setup'])
     ->whereUuid('id')->name('operator.setup');
 Route::get('/operator/requests/{id}/links', [OperatorController::class, 'links'])
     ->whereUuid('id')->name('operator.links');
+Route::post('/operator/requests/{id}/preflight/approve', [OperatorController::class, 'approvePreflight'])->whereUuid('id')->name('operator.preflight.approve');
+Route::post('/operator/requests/{id}/preflight/reset', [OperatorController::class, 'resetPreflight'])->whereUuid('id')->name('operator.preflight.reset');
 Route::post('/operator/requests/{id}/start', [OperatorController::class, 'start'])
     ->whereUuid('id')->name('operator.start');
+Route::post('/operator/requests/{id}/retry', [OperatorController::class, 'retryWithConnection'])->whereUuid('id')->name('operator.retry');
+Route::post('/operator/requests/{id}/cancel', [OperatorController::class, 'cancel'])->whereUuid('id')->name('operator.cancel');
 Route::post('/operator/requests/{id}/reauthorize', [OperatorController::class, 'requestFreshAuthorization'])
     ->whereUuid('id')->name('operator.reauthorize');

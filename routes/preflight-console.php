@@ -1,0 +1,19 @@
+<?php
+
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+
+Artisan::command('migrator:queued-mode {id}', function (): int {
+    $status = DB::table('migration_requests')->where('id', $this->argument('id'))
+        ->where('google_oauth', true)->where('start_policy', 'manual')->where('expires_at', '>', now())->value('status');
+    if (! in_array($status, ['test_requested', 'preflight_requested'], true)) {
+        return 1;
+    }
+    $this->line($status === 'preflight_requested' ? 'preflight' : 'copy');
+    return 0;
+});
+
+// Only the host dispatcher, under its exclusive worker lock after cleanup, calls this.
+Artisan::command('migrator:cancel-cleanup', function (): void {
+    $this->info('Confirmed '.\App\Support\MigrationCancellation::confirmAllStopped().' stopped cancellation(s).');
+})->purpose('Acknowledge pending cancellations after host worker and secret cleanup');

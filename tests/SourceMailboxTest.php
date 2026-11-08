@@ -188,7 +188,7 @@ final class SourceMailboxTest extends TestCase
         $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $oldReview, self::HEADERS)->assertStatus(303);
         $oldScope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
         $this->get('/migration/'.$job->id)->assertSee('Migration queued')->assertSee('Reconnect Google mailbox');
-        $this->get('/embed/'.Crypt::decryptString($job->operator_invitation_token))->assertSee('Reconnect Google');
+        $this->get('/embed/'.Crypt::decryptString($job->operator_invitation_token))->assertSee('View migration status');
         $flow = $this->startConsent($job);
         $this->assertDatabaseHas('migration_requests', [
             'id' => $job->id, 'status' => 'awaiting_authorization', 'expected_source_email' => null,
@@ -338,10 +338,10 @@ final class SourceMailboxTest extends TestCase
         $job = $this->invitation();
         $this->connect($job, self::FIRST);
         $this->get('/migration/'.$job->id)->assertSee('Reconnect Google mailbox');
-        $this->get('/embed/'.Crypt::decryptString($job->operator_invitation_token))->assertSee('Reconnect Google');
+        $this->get('/embed/'.Crypt::decryptString($job->operator_invitation_token))->assertSee('View migration status');
         $flow = $this->startConsent($job);
         $this->get('/oauth/google/callback?state='.$flow['state'].'&error=access_denied')->assertStatus(303);
-        $this->get('/migration/'.$job->id)->assertSee('Authorize Google mailbox')->assertSee('Source provider');
+        $this->get('/migration/'.$job->id)->assertSee('Continue')->assertSee('Source provider');
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'google_token' => null]);
     }
 

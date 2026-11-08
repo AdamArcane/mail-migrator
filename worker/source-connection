@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Non-secret source options. Password/token contents are never argv values.
+configure_source_connection() {
+    if [[ "$source_provider" == imap ]]; then
+        [[ "$source_user" =~ ^[[:alnum:]][[:graph:]]*$ ]]
+    else
+        [[ "$source_provider" == google && "$source_host" == imap.gmail.com && "$source_port" == 993 && "$source_security" == tls ]]
+        [[ "$source_user" =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]]
+    fi
+    [[ "$source_host" =~ ^[[:alnum:]][[:alnum:].-]+[[:alnum:]]$ ]]
+    [[ ( "$source_security" == tls && "$source_port" == 993 ) || ( "$source_security" == starttls && "$source_port" == 143 ) ]]
+    source_auth_args=(--oauthaccesstoken1 /source-credentials/access-token)
+    if [[ "$source_provider" == imap ]]; then source_auth_args=(--passfile1 /source-credentials/password); fi
+    source_tls_args=(--ssl1)
+    if [[ "$source_security" == starttls ]]; then source_tls_args=(--tls1); fi
+}

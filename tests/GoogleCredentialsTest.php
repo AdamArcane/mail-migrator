@@ -174,7 +174,7 @@ final class GoogleCredentialsTest extends TestCase
         $this->travel(101)->seconds();
         $this->assertFalse(MigrationAttempt::heartbeat($attempt, $job->id, 'copy'));
         $this->assertSame(1, MigrationAttempt::recover());
-        $this->assertNull(DB::table('migration_requests')->where('id', $job->id)->value('google_refresh_token'));
+        $this->assertSame($job->google_refresh_token, DB::table('migration_requests')->where('id', $job->id)->value('google_refresh_token'));
     }
 
     public function test_renewal_requires_current_attempt_and_completion_deletes_refresh_token(): void

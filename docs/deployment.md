@@ -14,9 +14,9 @@ Session files live inside the app container. Recreating it signs out testers, wh
 
 ## SuiteDash
 
-Use a client-restricted portal page with a per-client external link to the invitation. Open it as a top-level page, ideally in a new tab. Verify access as the assigned test client and as an unrelated client before sharing it. SuiteDash visibility and the invitation itself are separate access checks. While Serve is tailnet-only, each test browser must have access to that tailnet.
+Use a client-restricted portal page with a per-client external link to the invitation. Open it as a top-level page in the current tab. Verify access as the assigned test client and as an unrelated client before sharing it. SuiteDash visibility and the invitation itself are separate access checks. While Serve is tailnet-only, each test browser must have access to that tailnet.
 
-On staging, the operator page creates a read-only iframe URL and a direct invitation URL. Add the iframe URL to a client-restricted SuiteDash iFrame Block. Only `https://portal.arcanetechct.com` may frame that endpoint. It does not depend on a third-party cookie. The embedded invitation opens the full Laravel flow in a new top-level tab, where Google authorization and its callback also stay outside frames. Keep the direct link available for browsers or portal settings that block the iframe. [SuiteDash iframe documentation](https://help.suitedash.com/article/641-blocks-iframe-block)
+On staging, the operator page creates a read-only iframe URL and a direct invitation URL. Add the iframe URL to a client-restricted SuiteDash iFrame Block. Only `https://portal.arcanetechct.com` may frame that endpoint. It does not depend on a third-party cookie. The embedded invitation opens the full Laravel flow in the existing top-level tab, where Google authorization and its callback stay outside frames. If the portal sandboxes its iframe, permit top-level navigation on a user click; otherwise the user can open the direct link manually in a new tab. Keep the direct link available for browsers or portal settings that block the iframe. [SuiteDash iframe documentation](https://help.suitedash.com/article/641-blocks-iframe-block)
 
 ## Staging operator access
 

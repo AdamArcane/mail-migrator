@@ -1,6 +1,177 @@
 # Arcane Tech Mail Migrator handoff
 
-Updated November 7, 2026.
+Updated November 8, 2026.
+
+## Generic IMAP source — deployed
+
+The remaining comparison gaps are saved in [docs/roadmap.md](docs/roadmap.md).
+Generic IMAP is implemented; see [docs/generic-imap-source.md](docs/generic-imap-source.md).
+Recipients choose Other email (IMAP), then enter server, username and password/app
+password in the same tab. TLS/993 and STARTTLS/143 are supported with required
+certificate/hostname verification and public IPv4 endpoint validation. No
+plaintext, certificate bypass, private/shared/reserved endpoints or IP literals.
+
+Login and folder discovery complete before the encrypted connection is saved.
+Passwords preserve whitespace, are never flashed/rendered, and reach workers only
+through private password files. Usernames need not be email addresses and remain
+case-sensitive. Source provider/server/port/transport/login and credential version
+are bound to review, preflight and immutable copy retry scope. Google credentials
+cannot be redirected to another host or switched to IMAP after a copy claim.
+Cancellation/completion/revocation/expiry clear IMAP passwords; ordinary failures
+can reuse them inside the invitation lifetime. Source cannot equal destination.
+
+Deployed November 8 with polling paused and no active worker under the host lock.
+Applied 2026_11_08_000003_add_imap_source and recreated the app. Deploy
+worker/source-connection with the existing runner/helper set. config/cache.php
+provides file-backed per-invitation connection rate limits; no dependency changes.
+Historical Google-named DB fields and claim command names remain compatible;
+SourceConnection and source_provider now define the actual source semantics.
+
+Validation: final isolated Docker image passes 109 Laravel tests / 1,621
+assertions; all 24 Python worker tests pass, along with shell syntax and
+git diff --check. Security tests cover TLS-before-password, quote escaping,
+private/mixed DNS, password flashing, form replay, rate limits, source replacement
+races, non-email usernames, provider/endpoint retry locks and self-copy rejection.
+Live recipient-form checks authenticated to the existing VM IMAP test account on
+both TLS/993 and STARTTLS/143, discovered Arcane-IMAP-Test, verified encryption,
+rendered source details for operator review and confirmed no copy was queued.
+Both temporary invitations and encrypted credentials were removed. No mailbox
+messages were copied or changed, and no SMTP test was sent. Cross-mailbox live
+preflight/copy remains pending a separate destination credential. Health returns
+200, SMTP settings/preferences match the prior fingerprint, and both pollers are
+restored. No Git push was performed.
+
+## Recipient experience and saved connections — deployed
+
+See [docs/recipient-experience.md](docs/recipient-experience.md). Direct invitation
+and Google connection forms now stay in the current tab. Portal links navigate
+the existing top-level tab, keeping Google outside the iframe. Healthy connected
+mailboxes show no-action-needed guidance; account replacement is secondary and
+explicitly withdraws approval. Google is shown directly when it is the only
+implemented provider. Direct and embedded pages share status wording, waiting
+pages continue polling, and expired-link/session pages give recovery guidance.
+
+Ordinary failures and interrupted-attempt recovery now retain a valid encrypted
+Google refresh grant within the original invitation lifetime. They clear the
+short-lived access token and one-time destination credential. Review and retry
+renews access and verifies the same mailbox, then returns to setup for fresh
+preflight and approval; no recipient sign-in is needed while the grant works.
+Temporary provider failures preserve it. Completion, explicit cancellation,
+revocation/expiry, permanent refresh failure and explicit account replacement
+still clear grants. Grants are not reused across invitations; already deleted
+credentials are not recoverable. Cancellation controls explain disconnection.
+
+Deployed to staging November 8 with polling paused and no active copy; no schema
+change was required. The built test image passes 93 Laravel tests / 1,396
+assertions; 21 Python tests also pass. Live HTTP fixture checks covered same-tab
+Google redirect, top-level portal link, no unnecessary reconnect for healthy
+connections, real CSRF/session-expiry messages, saved-grant retry and expired-link
+recovery. Provider refresh was stubbed only for this disposable fixture; it was
+removed before polling resumed. No real Google consent, mailbox copy or test
+email was initiated for this UX change. SMTP settings are preserved.
+
+## Operator cancellation and recovery — deployed and validated
+
+See [docs/operator-cancellation.md](docs/operator-cancellation.md). Queued work
+cancels immediately. Active work moves through cancel_requested/cancelling and
+becomes cancelled only after host container, relay and staged-secret cleanup.
+Late writes, token renewals and claims are fenced. Partial counts remain explicitly
+lower bounds in current results and attempt history. Intentional cancellation
+exits the dispatcher successfully and does not enqueue migration-failure email.
+Recovery after explicit cancellation requires fresh same-mailbox consent, a new
+preflight and explicit approval of the original attempted destination/folders.
+
+Deployed November 8, 2026 with both pollers paused and no active copy. Applied
+2026_11_08_000002_add_operator_cancellation as www-data and recreated the app.
+Install worker/cleanup-run and worker/cleanup-relays.py with the dispatcher,
+supervisor and runner. The host lock protects orphan cleanup and the
+migrator:cancel-cleanup acknowledgement; lease expiry alone does not finalize a
+pending cancellation. No app backup jobs or SMTP-setting changes were made.
+
+Validation: the final isolated Docker test image passes 84 Laravel tests / 1,324
+assertions; all 21 Python tests pass, including actual child termination, exact
+relay selection, forced relay termination and incomplete-cleanup handling. Shell
+syntax and git diff --check pass. Live authenticated/CSRF-protected HTTP checks
+covered queued cancellation, Stopping versus Cancelled, cleared credentials,
+partial history and fresh-consent recovery using a disposable fixture that was
+removed before polling resumed.
+
+The user explicitly selected the existing Arcane-IMAP-Test folder for new synthetic
+fixtures and connected request 4f6b8146-50a0-469c-baab-fbc440409f14 (Cancellation
+recovery validation). Prepared 64 uniquely tagged synthetic messages with 128 KiB
+attachments (8 MiB total attachment payload), preserving the original 8 messages.
+No email was sent: fixtures were appended only to the selected source test folder.
+
+Live copy attempt d0ba745c-9849-42b4-8ac1-40f246132afc exercised a real Google token
+renewal during execution, then operator cancellation after a confirmed progress
+count of 4/64. Cancellation was confirmed about 6 seconds later and dispatcher
+exit was 0. Destination inspection found 12 synthetic messages already delivered,
+illustrating why the reported progress remains a lower bound. Grants and staged
+credentials were cleared, and no worker or relay directory remained.
+
+After the user reconnected the same mailbox, a new preflight preserved the exact
+original scope and estimated 52 remaining messages, skipping the 20 present.
+Resume attempt d225d18e-1bcf-4454-841c-a974e97ddd07 copied 52 and skipped 20;
+verification copied 0, skipped 72, reported 0 duplicates on both sides, 0 deletions
+and a 0-message/byte final difference. A separate read-only check verified all 64
+synthetic Message-IDs, attachment SHA-256 hashes/sizes/names, flags, Date headers
+and INTERNALDATE against the preparation manifest. Destination total is 72.
+Synthetic fixtures remain in the source and destination test folders; no message
+cleanup was requested or performed.
+
+The request is test_succeeded. Current access/refresh/destination credentials are
+cleared, cancelled partial history remains visible, SMTP settings/preferences match
+the prior fingerprint, health and operator completion pages return 200, and both
+pollers are restored. No Git push was performed.
+
+## Production migration preflight — completed
+
+Implementation and rollout notes are in
+[docs/production-preflight.md](docs/production-preflight.md). Operator setup now
+queues non-copying login/dry-run checks, then requires separate approval of a
+current result before a copy can claim. Results expire after 30 minutes and bind
+the connection, scope, limits and destination credential version. Preflight
+records do not determine copy retry identity. The default policy requires checks;
+existing legacy-policy tests remain alongside new preflight tests.
+
+Deployed to tailnet staging November 8, 2026 with dispatch and notification
+polling paused and no active copy. Built the app image, applied the additive
+preflight migration as www-data, recreated Compose, and restored both timers.
+The dispatcher, runner, supervisor and worker/transfer-phases are deployed together.
+
+Validation: the isolated Docker test image passes 75 Laravel tests / 1,237
+assertions. All 17 Python monitor/supervisor/phase-sequence tests pass; shell syntax
+and git diff --check pass. Live HTTP checks exercised operator authentication,
+CSRF-protected setup, check completion, separate approval, expired approval and
+duplicate approval using a disposable synthetic fixture. That fixture and its
+credentials were removed before polling resumed; no synthetic copy was launched.
+
+The user reconnected request 6a1779b1-b865-4882-a035-fe36762b4dad (name: test).
+Its real preflight used the existing VM-configured test destination and only
+Arcane-IMAP-Test. Login and preview both exited 0: 8 existing messages skipped,
+0 new messages estimated, 0 copied and 0 deleted. The user then approved the
+result and authorized the bounded copy test. The timer claimed exactly one copy
+attempt (90ec4150-4820-44c9-a94e-bd9faf5a5238), restricted to Arcane-IMAP-Test,
+with the existing 1 GiB and six-hour hard caps. It completed in 28 seconds
+(November 8, 9:50:43–9:51:11 a.m. America/New_York). Login, preview, copy and rerun
+all exited 0. Copy: 0 transferred / 8 skipped. Verification: 0 transferred,
+0 duplicates on either side, no deletions and 0 final message/byte difference.
+This validates skipping existing messages and a duplicate-free rerun; no new
+message transfer was needed for this fixture.
+
+The request is now test_succeeded. Access/refresh tokens and per-attempt destination
+credentials were cleared, and private run files and worker containers were cleaned.
+SMTP settings/preferences matched the predeployment fingerprint; no SMTP test was
+sent. HTTPS health and the real operator completion page return 200. Dispatch and
+notification timers remain active, and the dispatcher exited successfully. No Git
+push was performed.
+
+The current code and worker documentation already include encrypted Google
+refresh grants, longer bounded renewable runs, lease heartbeats, live message
+progress and same-mailbox resume with immutable attempted scope. Older sections
+below that describe these as unimplemented are historical and superseded by the
+current code and docs/worker.md. Preflight review now precedes copy approval;
+operator cancellation/recovery is also implemented and validated as above.
 
 ## Current product and deployment
 
@@ -16,15 +187,13 @@ The worker performs login, folder preview, copy, and duplicate-verification
 passes. Results and approved scope are retained per attempt.
 
 Direct invitations work independently of SuiteDash. Optional SuiteDash embeds
-show read-only status and open Google consent in a top-level tab. Microsoft
-OAuth and general IMAP source passwords remain deferred.
+show read-only status and open Google consent in a top-level tab. Microsoft OAuth remains deferred; generic IMAP source passwords are implemented.
 
 ## Recipient-selected source provider and mailbox
 
 The operator creates a named invitation without choosing the source provider or
 account. The recipient selects from implemented provider adapters and authorizes
-the mailbox they want to migrate. Only Google is listed/enabled today; Microsoft
-and generic IMAP are not available. SupportedSourceProviders keeps labels and
+the mailbox they want to migrate. Google and Other email (IMAP) are implemented; Microsoft remains unavailable. SupportedSourceProviders keeps labels and
 real authorization handlers together.
 
 Google always requests account selection with no login hint. The app accepts any
@@ -111,11 +280,13 @@ are used; see docs/infrastructure.md. The app stores no mailbox message bodies.
 
 ## Next production work
 
-Recipient-selected source identity with explicit operator review is implemented. Next: durable Google token renewal
-and longer bounded runs for larger mailboxes, cancellation/progress controls,
-and then public deployment/operator authentication and Google OAuth rollout.
-Google OAuth project audience/public rollout remains separately managed. Existing
-short worker deadlines and the lack of refresh tokens still limit production-sized runs.
+Recipient-selected source identity, durable Google token renewal, bounded longer
+runs, progress, preflight review and operator cancellation/recovery are implemented
+and validated on staging. Remaining launch work includes production operator
+authentication and public ingress, Google OAuth audience rollout, infrastructure
+monitoring/recovery validation and a representative larger-mailbox pilot. Google
+OAuth project rollout remains separately managed. Retain configured transfer and
+runtime caps until the pilot provides evidence to change them.
 
 ## Working conventions
 

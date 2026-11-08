@@ -2,7 +2,7 @@
 @section('title', 'Mail migration invitation')
 @section('content')
     <h1>{{ in_array($job->status, ['awaiting_authorization', 'awaiting_start'], true) ? 'Mail migration invitation' : 'Mail migration' }}</h1>
-    @if (in_array($job->status, ['awaiting_authorization', 'awaiting_start'], true))
+    @if (! $job->google_oauth && in_array($job->status, ['awaiting_authorization', 'awaiting_start'], true))
         <p>Connect your mailbox to get started. We’ll handle the migration after you connect.</p>
     @endif
     @include('migration-progress', ['progress' => $progress ?? null, 'compact' => true])
@@ -10,14 +10,22 @@
         <p><strong>Connected mailbox:</strong> {{ $job->google_authorized_email }}</p>
     @endif
 
+    @if (($job->source_provider ?? 'google') === 'imap' && $job->imap_host)
+        <p><strong>Source server:</strong> {{ $job->imap_host }} · {{ strtoupper($job->imap_security) }} · Port {{ $job->imap_port }}</p>
+    @endif
     <div data-migration-feedback aria-live="assertive">
         @if (session('google_errors.'.$job->id))
             <p class="notice notice-action" role="alert">{{ session('google_errors.'.$job->id) }}</p>
         @endif
     </div>
 
-    <div data-migration-status>
-    @if ($job->google_oauth && in_array($job->status, ['awaiting_authorization', 'awaiting_start', 'test_requested'], true))
+    <div data-migration-status data-state="{{ $job->status }}">
+    @if ($job->google_oauth)
+        @php
+            $recipientStatus = \App\Support\RecipientStatus::for($job);
+        @endphp
+        <h2>{{ $recipientStatus['label'] }}</h2>
+        <p>{{ $recipientStatus['detail'] }}</p>
         @include('google-authorization-status')
     @elseif ($provider !== null)
         <h2>Simulate {{ $providers[$provider] }} authorization</h2>
@@ -30,7 +38,7 @@
         <h2>Waiting for test authorization</h2>
         <ul>
             @foreach ($providers as $key => $name)
-                <li><a target="_blank" rel="noopener noreferrer" href="{{ route('migration.consent', ['id' => $job->id, 'provider' => $key], false) }}">Simulate {{ $name }} authorization (opens in a new tab)</a></li>
+                <li><a href="{{ route('migration.consent', ['id' => $job->id, 'provider' => $key], false) }}">Simulate {{ $name }} authorization</a></li>
             @endforeach
         </ul>
     @elseif ($job->status === 'awaiting_start')
@@ -40,6 +48,10 @@
         <p>Your migration will start shortly.</p>
     @elseif ($job->status === 'test_running')
         <p>Your messages are being migrated. This page updates automatically.</p>
+    @elseif ($job->status === 'cancel_requested')
+        <p>The operator is stopping this migration. This page updates automatically.</p>
+    @elseif ($job->status === 'cancelled')
+        <p>This migration was cancelled. Messages already copied remain on the destination. The operator can arrange a retry.</p>
     @elseif ($job->status === 'test_succeeded')
         <p>Your messages have been migrated successfully.</p>
     @elseif ($job->status === 'test_failed')

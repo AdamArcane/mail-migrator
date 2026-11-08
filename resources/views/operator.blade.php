@@ -30,14 +30,20 @@
     @forelse ($jobs as $job)
         @php
             $active = \Illuminate\Support\Carbon::parse($job->expires_at)->isFuture();
-            $fresh = \App\Support\GoogleCredentials::usable($job);
+            $fresh = \App\Support\SourceConnection::usable($job);
             [$label, $tone] = ! $active ? ['Expired or revoked', 'neutral'] : match ($job->status) {
                 'awaiting_authorization' => ['Awaiting authorization', 'neutral'],
                 'awaiting_start' => $fresh ? ['Ready for setup', 'ready'] : ['Authorization needed', 'attention'],
+                'preflight_requested' => ['Preflight queued', 'progress'],
+                'preflight_running' => ['Checking migration', 'progress'],
+                'preflight_ready' => ['Review preflight', 'ready'],
+                'preflight_failed' => ['Preflight needs review', 'attention'],
                 'test_requested' => ['Queued', 'progress'],
                 'test_running' => ['In progress', 'progress'],
                 'test_succeeded' => ['Complete', 'ready'],
                 'test_failed' => ['Needs review', 'attention'],
+                'cancel_requested' => ['Stopping', 'progress'],
+                'cancelled' => ['Cancelled', 'neutral'],
                 default => ['Pending', 'neutral'],
             };
         @endphp
@@ -59,7 +65,7 @@
                 @elseif ($job->status === 'test_succeeded')
                     Counts unavailable
                 @endif
-                @if ($job->status === 'test_failed')
+                @if (in_array($job->status, ['test_failed', 'cancelled'], true))
                     <p class="field-hint">{{ (\App\Support\TestFailure::tryFrom($job->test_failure_reason ?? '') ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
                 @elseif ($job->test_rerun_copied === null && $job->status !== 'test_succeeded')
                     <span class="no-results">—</span>
@@ -74,7 +80,7 @@
                 @else
                     <a class="button button-secondary" href="{{ route('operator.setup', ['id' => $job->id], false) }}">View details</a>
                 @endif
-                @if ($enabled && $active && $job->status === 'test_failed')
+                @if ($enabled && $active && ! $fresh && in_array($job->status, ['test_failed', 'cancelled'], true))
                     <form method="post" action="{{ route('operator.reauthorize', ['id' => $job->id], false) }}">
                         @csrf
                         <button type="submit">Request fresh authorization</button>

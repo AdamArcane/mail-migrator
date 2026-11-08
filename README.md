@@ -1,6 +1,6 @@
 # Arcane Tech Mail Migrator
 
-A Laravel 13 and Docker Compose app for Arcane Tech's operator-managed mailbox migration workflow. The operator creates an invitation; the recipient chooses a supported source provider and authorizes the mailbox they want to migrate. Google is currently supported. The operator reviews the verified connected mailbox, destination and folders before starting the copy. Reconnecting withdraws any approval and requires a new review. Copy workers retain attempt history and verify a duplicate-free rerun. The current deployment remains tailnet-only staging.
+A Laravel 13 and Docker Compose app for Arcane Tech's operator-managed mailbox migration workflow. The operator creates an invitation; the recipient chooses a supported source provider and authorizes the mailbox they want to migrate. Google and password-based IMAP sources are supported. The operator reviews the verified connected mailbox, destination and folders before starting the copy. Reconnecting withdraws any approval and requires a new review. Copy workers retain attempt history and verify a duplicate-free rerun. The current deployment remains tailnet-only staging.
 
 ## Run locally
 
@@ -39,3 +39,10 @@ See [Deployment and SuiteDash](docs/deployment.md) and the [isolated worker inte
 State recovery and backups belong to the hosting platform; see [infrastructure responsibilities](docs/infrastructure.md).
 
 See [admin email notifications](docs/notifications.md) to configure SMTP alerts.
+
+See [production migration preflight](docs/production-preflight.md) and
+[operator cancellation and recovery](docs/operator-cancellation.md).
+
+See [recipient flow and connection reuse](docs/recipient-experience.md).
+
+See [generic IMAP sources](docs/generic-imap-source.md) and the [remaining feature gaps](docs/roadmap.md).

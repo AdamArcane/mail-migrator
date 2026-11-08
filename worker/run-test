@@ -24,6 +24,10 @@ gid=$(id -g)
 mapfile -t mailboxes < worker/mailboxes.local
 [[ "${#mailboxes[@]}" == 3 ]]
 source_user=${mailboxes[0]}
+source_provider=google
+source_host=imap.gmail.com
+source_port=993
+source_security=tls
 dest_host=${mailboxes[1]}
 dest_user=${mailboxes[2]}
 folders=(Arcane-IMAP-Test)
@@ -31,13 +35,17 @@ managed=false
 scope=$(sudo -n docker compose exec -T -u www-data app php artisan migrator:test-scope "$request_id" </dev/null)
 if [[ "$scope" != null ]]; then
     [[ -z "$d" && -z "$s" ]] || { echo 'Scoped jobs use the destination approved when queued.' >&2; exit 1; }
-    mapfile -t scope_fields < <(python3 -c 'import json,sys; scope=json.load(sys.stdin); print(scope["source"],scope["destination_host"],scope["destination"],str(scope.get("managed_destination", False)).lower(),*scope["folders"],sep="\n")' <<< "$scope")
-    [[ "${#scope_fields[@]}" -ge 5 && "${#scope_fields[@]}" -le 504 ]]
+    mapfile -t scope_fields < <(python3 -c 'import json,sys; scope=json.load(sys.stdin); print(scope["source"],scope["destination_host"],scope["destination"],str(scope.get("managed_destination", False)).lower(),scope.get("source_provider", "google"),scope.get("source_host", "imap.gmail.com"),scope.get("source_port", 993),scope.get("source_security", "tls"),*scope["folders"],sep="\n")' <<< "$scope")
+    [[ "${#scope_fields[@]}" -ge 9 && "${#scope_fields[@]}" -le 508 ]]
     source_user=${scope_fields[0]}
     dest_host=${scope_fields[1]}
     dest_user=${scope_fields[2]}
     managed=${scope_fields[3]}
-    folders=("${scope_fields[@]:4}")
+    source_provider=${scope_fields[4]}
+    source_host=${scope_fields[5]}
+    source_port=${scope_fields[6]}
+    source_security=${scope_fields[7]}
+    folders=("${scope_fields[@]:8}")
 else
     expected_source=$(sudo -n docker compose exec -T -u www-data app php artisan migrator:test-source "$request_id" </dev/null)
     if [[ "$expected_source" != null ]]; then source_user=$expected_source; fi
@@ -47,7 +55,8 @@ for folder in "${folders[@]}"; do
     [[ -n "$folder" && ! "$folder" =~ [[:cntrl:]] ]]
     folder_args+=("--folder=$folder")
 done
-[[ "$source_user" =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]]
+source worker/source-connection
+configure_source_connection
 if [[ "$managed" == true ]]; then
     [[ "$dest_user" =~ ^[[:alnum:]][[:graph:]]*$ ]]
 else
@@ -93,15 +102,8 @@ failure=interrupted
 artisan() {
     sudo -n docker compose exec -T -u www-data app php artisan migrator:imap-test "$request_id" "$@" --attempt="$attempt_id"
 }
-cleanup() {
-    sudo -n docker rm -f "$name" >/dev/null 2>&1 || true
-    for pid in "${pids[@]}"; do kill -- "-$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done
-    rm -rf -- "$run"
-    if [[ "$claimed" == true ]]; then
-        artisan failed --reason="$failure" </dev/null || true
-    fi
-}
-trap cleanup EXIT
+source worker/cleanup-run
+trap 'worker_exit=$?; cleanup; if [[ "${cancellation_confirmed:-false}" == true ]]; then exit 0; else exit "$worker_exit"; fi' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 if [[ -z "$d" ]]; then
@@ -119,9 +121,15 @@ if [[ -n "$s" ]]; then
     install -m 600 -- "$s/source.oauth-token" "$source_token"
 else
     mkdir "$run/source-credentials"
-    source_token="$run/source-credentials/access-token"
+    if [[ "$source_provider" == imap ]]; then
+        source_token="$run/source-credentials/password"
+    else
+        source_token="$run/source-credentials/access-token"
+    fi
     scope_hash=$(printf '%s' "$scope" | sha256sum | cut -d ' ' -f1)
-    if ! artisan "${ARCANE_CLAIM_ACTION:-claim-google}" --scope-hash="$scope_hash" </dev/null >"$run/claim"; then
+    credential_input=/dev/null
+    if [[ "$managed" == false && "$scope" != null ]]; then credential_input="$d/destination"; fi
+    if ! artisan "${ARCANE_CLAIM_ACTION:-claim-google}" --scope-hash="$scope_hash" <"$credential_input" >"$run/claim"; then
         echo 'Could not claim the queued Google migration.' >&2
         exit 1
     fi
@@ -138,14 +146,13 @@ artisan metadata </dev/null >"$run/attempt.json"
 max_bytes=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["max_bytes"])' <"$run/attempt.json")
 [[ "$max_bytes" =~ ^[0-9]+$ ]]
 image=$(sudo -n docker image inspect --format '{{.Id}}' arcane-imap-worker:2.326)
-source_host=imap.gmail.com
 failure=login_failed
-mapfile -t ips < <(timeout 15 python3 - "$source_host" "$dest_host" <<'PY'
+mapfile -t ips < <(timeout 15 python3 - "$source_host" "$source_port" "$dest_host" 993 <<'PY'
 import ipaddress
 import socket
 import sys
-for host in sys.argv[1:]:
-    addresses = socket.getaddrinfo(host, 993, socket.AF_INET, socket.SOCK_STREAM)
+for host, port in zip(sys.argv[1::2], sys.argv[2::2]):
+    addresses = socket.getaddrinfo(host, int(port), socket.AF_INET, socket.SOCK_STREAM)
     address = ipaddress.ip_address(addresses[0][4][0])
     if not address.is_global or address.is_multicast or address.is_reserved:
         sys.exit("IMAP endpoint did not resolve to a public unicast address.")
@@ -154,7 +161,9 @@ PY
 )
 test "${#ips[@]}" = 2
 for i in 0 1; do
-    setsid socat -T 45 "UNIX-LISTEN:$run/imap$i.sock,mode=0600,fork,max-children=6" "TCP4:${ips[$i]}:993,connect-timeout=10" </dev/null 9>&- >"$run/relay$i.log" 2>&1 &
+    relay_port=993
+    if [[ "$i" == 0 ]]; then relay_port=$source_port; fi
+    setsid socat -T 45 "UNIX-LISTEN:$run/imap$i.sock,mode=0600,fork,max-children=6" "TCP4:${ips[$i]}:$relay_port,connect-timeout=10" </dev/null 9>&- >"$run/relay$i.log" 2>&1 &
     pids+=("$!")
 done
 for ((i=0; i<40; i++)); do
@@ -183,7 +192,7 @@ run_phase() {
             exec imapsync "$@"
         ' imapsync \
         --host1 "$source_host" --port1 1993 --user1 "$source_user" \
-        --oauthaccesstoken1 /source-credentials/access-token --ssl1 \
+        "${source_auth_args[@]}" "${source_tls_args[@]}" \
         --sslargs1 SSL_verify_mode=1 --sslargs1 SSL_verifycn_scheme=imap \
         --sslargs1 "SSL_verifycn_name=$source_host" --sslargs1 "SSL_hostname=$source_host" \
         --host2 "$dest_host" --port2 2993 --user2 "$dest_user" \
@@ -210,11 +219,9 @@ run_phase() {
         fi
     fi
 }
-run_phase login --justlogin
-run_phase preview --dry
-grep -Eq '^Messages transferred +: 0[[:space:]]+\(could be [0-9]+ without --dry mode\)' "$run/preview.log"
-run_phase copy
-run_phase rerun
+source worker/transfer-phases
+run_transfer_phases
+if [[ "${ARCANE_CLAIM_ACTION:-claim-google}" == claim-preflight-google ]]; then exit 0; fi
 copied=$(sed -nE 's/^Messages transferred +: ([0-9]+)[[:space:]]*$/\1/p' "$run/copy.log")
 skipped=$(sed -nE 's/^Messages skipped +: ([0-9]+)[[:space:]]*$/\1/p' "$run/copy.log")
 rerun_copied=$(sed -nE 's/^Messages transferred +: ([0-9]+)[[:space:]]*$/\1/p' "$run/rerun.log")

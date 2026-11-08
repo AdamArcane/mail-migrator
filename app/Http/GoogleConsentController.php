@@ -28,6 +28,8 @@ final class GoogleConsentController
         abort_unless(self::enabled() && $request->session()->get('migration_id') === $id, 404);
         $job = $this->eligible($id)->first(['id']);
         abort_if($job === null, 404);
+        $retryScope = \App\Support\SourceConnection::retryScope($id);
+        abort_if(($retryScope['source_provider'] ?? 'google') !== 'google', 409, 'Resume the original source provider.');
         $retrySource = SourceMailbox::retrySource($id);
         $state = bin2hex(random_bytes(32));
         $verifier = bin2hex(random_bytes(32));
@@ -35,12 +37,14 @@ final class GoogleConsentController
         // approval and invalidates the old token before opening Google.
         $updated = $this->eligible($id)->update([
             'google_state_hash' => hash('sha256', $state),
+            'source_provider' => 'google', 'imap_host' => null, 'imap_port' => null, 'imap_security' => null,
+            'imap_login' => null, 'imap_password' => null, 'imap_state_hash' => null,
             'status' => 'awaiting_authorization', 'queued_at' => null, 'authorized_at' => null,
             'google_authorized_email' => null, 'expected_source_email' => $retrySource, 'google_token' => null,
             'google_connection_id' => null, 'google_refresh_token' => null,
             'google_refresh_token_expires_at' => null, 'google_refresh_claim' => null,
             'google_refresh_claim_expires_at' => null,
-            'test_job_scope' => null,
+            'test_job_scope' => null, 'approved_preflight_id' => null,
             'google_token_expires_at' => null, 'source_folders' => null,
             'destination_password' => null, 'updated_at' => now(),
         ]);
@@ -89,7 +93,7 @@ final class GoogleConsentController
 
         $code = $request->query('code');
         if ($request->query->has('error') || ! is_string($code) || $code === '') {
-            $request->session()->put('google_errors.'.$id, 'Google authorization was declined or incomplete.');
+            $request->session()->put('google_errors.'.$id, 'Google connection was not completed. No migration was started. Try again when you are ready.');
 
             return $redirect;
         }
@@ -101,11 +105,13 @@ final class GoogleConsentController
         }
 
         if ($token === null) {
-            $request->session()->put('google_errors.'.$id, 'Google authorization failed. Choose a Google mailbox and grant the requested mail access.');
+            $request->session()->put('google_errors.'.$id, 'We could not connect to Google. Try again and allow mail access so we can copy your selected folders.');
 
             return $redirect;
         }
 
+        $retryScope = \App\Support\SourceConnection::retryScope($id);
+        abort_if(($retryScope['source_provider'] ?? 'google') !== 'google', 409, 'Resume the original source provider.');
         $retrySource = SourceMailbox::retrySource($id);
         if ($retrySource !== null && ! SourceMailbox::matches($retrySource, $token['email'])) {
             $request->session()->put('google_errors.'.$id, 'That Google account was not connected. To resume this migration, sign in with '.$retrySource.'. No messages were transferred from the selected account.');
@@ -125,7 +131,7 @@ final class GoogleConsentController
             'google_refresh_token_expires_at' => isset($token['refresh_token_expires_in']) ? $now->copy()->addSeconds($token['refresh_token_expires_in']) : null,
             // Connection snapshot for operator review and subsequent worker claims.
             'expected_source_email' => $token['email'],
-            'test_job_scope' => null,
+            'test_job_scope' => null, 'approved_preflight_id' => null,
             'google_token' => Crypt::encryptString($token['access_token']),
             'source_folders' => null,
             'google_token_expires_at' => $now->copy()->addSeconds(min($token['expires_in'], 3600) - 30),
@@ -183,7 +189,7 @@ final class GoogleConsentController
     {
         return DB::table('migration_requests')->where('id', $id)
             ->where('google_oauth', true)->where('start_policy', 'manual')
-            ->whereIn('status', ['awaiting_authorization', 'awaiting_start', 'test_requested'])
+            ->whereIn('status', ['awaiting_authorization', 'awaiting_start', 'test_requested', 'preflight_requested', 'preflight_ready', 'preflight_failed', 'test_failed'])
             ->where('expires_at', '>', now());
     }
 }

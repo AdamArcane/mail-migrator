@@ -6,13 +6,14 @@ use Illuminate\Support\Facades\DB;
 
 final class MigrationAttempt
 {
-    public static function record(string $id, string $requestId, ?array $limits = null): void
+    public static function record(string $id, string $requestId, ?array $limits = null, string $kind = 'copy'): void
     {
         $request = DB::table('migration_requests')->where('id', $requestId)->first();
         $limits ??= WorkerLimits::forRequest($request);
         $hardDeadline = now()->addSeconds($limits['max_seconds']);
         DB::table('migration_attempts')->insert([
-            'id' => $id, 'request_id' => $requestId,
+            'id' => $id, 'request_id' => $requestId, 'kind' => $kind,
+            'preflight_binding' => $kind === 'preflight' ? MigrationPreflight::binding($request) : null,
             'scope' => $request->test_job_scope, 'connection_id' => $request->google_connection_id,
             'limits' => json_encode($limits, JSON_THROW_ON_ERROR),
             'status' => 'running', 'started_at' => now(), 'hard_deadline_at' => $hardDeadline,
@@ -28,7 +29,9 @@ final class MigrationAttempt
             ->where('status', 'running')->where('deadline_at', '>', now())->where('hard_deadline_at', '>', now())
             ->whereExists(fn ($request) => $request->selectRaw('1')->from('migration_requests')
                 ->where('migration_requests.id', $requestId)->where('active_attempt_id', $id)
-                ->where('migration_requests.status', 'test_running')->where('expires_at', '>', now())
+                ->where(fn ($mode) => $mode
+                    ->where(fn ($copy) => $copy->where('migration_requests.status', 'test_running')->where('migration_attempts.kind', 'copy'))
+                    ->orWhere(fn ($check) => $check->where('migration_requests.status', 'preflight_running')->where('migration_attempts.kind', 'preflight')))->where('expires_at', '>', now())
                 ->where(fn ($source) => $source->where('google_oauth', false)->orWhereColumn('expected_source_email', 'google_authorized_email'))
                 ->where(fn ($connection) => $connection
                     ->whereColumn('google_connection_id', 'migration_attempts.connection_id')
@@ -52,9 +55,10 @@ final class MigrationAttempt
             $attempts = DB::table('migration_attempts')->where('status', 'running')
                 ->where('deadline_at', '<=', now())->get();
             foreach ($attempts as $attempt) {
+                $job = DB::table('migration_requests')->where('id', $attempt->request_id)->where('active_attempt_id', $attempt->id)->first();
                 DB::table('migration_requests')->where('id', $attempt->request_id)
-                    ->where('active_attempt_id', $attempt->id)->where('status', 'test_running')->update(GoogleCredentials::clear() + [
-                        'status' => 'test_failed', 'test_failure_reason' => 'interrupted',
+                    ->where('active_attempt_id', $attempt->id)->whereIn('status', ['test_running', 'preflight_running'])->update(SourceConnection::afterFailure($job) + [
+                        'status' => $attempt->kind === 'preflight' ? 'preflight_failed' : 'test_failed', 'test_failure_reason' => 'interrupted',
                         'google_token' => null, 'google_token_expires_at' => null,
                         'destination_password' => null, 'updated_at' => now(),
                     ]);

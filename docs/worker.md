@@ -91,13 +91,15 @@ The supervisor requests renewal before access expires and atomically replaces th
 access-token file in a read-only mounted directory; imapsync rereads this path on
 reconnect. Renewals verify the same mailbox identity, serialize with an expiring
 claim, and cannot overwrite a later connection. Invalid grants require fresh
-consent; temporary provider failures preserve the grant. Completion, failure,
-revocation, expiry and interrupted-attempt recovery delete the stored grant.
+consent; temporary provider failures preserve the grant. Completion, explicit cancellation, revocation, expiry and permanent refresh
+failures delete the stored grant. Ordinary failures and interrupted-attempt
+recovery retain a usable encrypted refresh grant within the invitation lifetime
+so the operator can review and retry without recipient reauthorization.
 [imapsync token-file behavior](https://imapsync.lamiral.info/FAQ.d/FAQ.XOAUTH2.txt) The regular invitation and three-argument runner remain available for the existing Desktop test workflow. Google authorization never starts a copy automatically.
 
 ## Invitation workflow
 
-Create a named invitation and share its direct URL or optional SuiteDash embed. The recipient chooses the provider and mailbox. Google is the only enabled provider; unsupported providers are not offered and are rejected by the authorization dispatcher. Provider names and authorization handlers are registered together in `SupportedSourceProviders`.
+Create a named invitation and share its direct URL or optional SuiteDash embed. The recipient chooses the provider and mailbox. Google and generic IMAP are enabled providers; unsupported providers are not offered and are rejected by the authorization dispatcher. Provider names and authorization handlers are registered together in `SupportedSourceProviders`.
 
 After consent, open **Set up migration** and review the actual connected source. Choose the destination and folders, then click **Start migration**. A connection-review token binds the submitted form to that specific consent connection, so an old setup page cannot approve a reconnected account. Automatic token renewal preserves the review token. The worker separately verifies that the connection snapshot and approved scope still agree before consuming credentials. The legacy `expected_source_email` database column now stores the verified connection snapshot for this guard; it is not a preselected account constraint.
 

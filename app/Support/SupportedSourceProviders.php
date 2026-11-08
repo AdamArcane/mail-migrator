@@ -3,17 +3,19 @@
 namespace App\Support;
 
 use App\Http\GoogleConsentController;
+use App\Http\ImapSourceController;
 
 final class SupportedSourceProviders
 {
     // Only list providers with an implemented authorization handler.
     private const PROVIDERS = [
         'google' => ['name' => 'Google', 'controller' => GoogleConsentController::class],
+        'imap' => ['name' => 'Other email (IMAP)', 'controller' => ImapSourceController::class],
     ];
 
     public static function labels(): array
     {
-        return array_map(fn (array $provider) => $provider['name'], self::PROVIDERS);
+        return array_map(fn (array $provider) => $provider['name'], array_filter(self::PROVIDERS, fn (array $provider) => $provider['controller']::enabled()));
     }
 
     public static function authorizer(string $provider): string

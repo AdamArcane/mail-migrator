@@ -14,6 +14,8 @@
                     for (const selector of ['[data-migration-feedback]', '[data-migration-status]', '[data-migration-detail]', '[data-migration-actions]']) {
                         const previous = document.querySelector(selector);
                         const next = page.querySelector(selector);
+                        if (previous && next && previous.dataset.state === next.dataset.state
+                            && (previous.contains(document.activeElement) || previous.querySelector('details[open]'))) continue;
                         if (previous && next && !previous.isEqualNode(next)) previous.replaceWith(next);
                         else if (previous && !next) previous.remove();
                     }

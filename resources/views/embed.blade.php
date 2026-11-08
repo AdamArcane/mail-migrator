@@ -4,19 +4,10 @@
 @section('brand', '')
 @section('content')
 @php
-    $freshConsent = \App\Support\GoogleCredentials::usable($job);
-    $state = $job->status === 'awaiting_start' && ! $freshConsent ? 'reconnect' : $job->status;
-
-    [$label, $detail, $tone] = match ($state) {
-        'awaiting_authorization' => ['Google authorization needed', 'Authorize your Google mailbox to accept this invitation.', 'action'],
-        'reconnect' => ['Reconnect Google', 'Your Google authorization needs to be renewed before the copy can start.', 'action'],
-        'awaiting_start' => ['Waiting for operator approval', 'Google mailbox connected. Arcane Tech will start the migration.', 'success'],
-        'test_requested' => ['Queued', 'Arcane Tech approved the request. The migration will start shortly.', 'progress'],
-        'test_running' => ['Copy in progress', 'The migration is running.', 'progress'],
-        'test_succeeded' => ['Migration complete', 'The verification rerun added no duplicates.', 'success'],
-        'test_failed' => ['Needs review', 'Arcane Tech will review the migration result.', 'action'],
-        default => ['Request received', 'Arcane Tech will review the request.', 'progress'],
-    };
+    $recipientStatus = \App\Support\RecipientStatus::for($job);
+    $label = $recipientStatus['label'];
+    $detail = $recipientStatus['detail'];
+    $tone = $recipientStatus['tone'];
 @endphp
 <section class="migration-panel" aria-labelledby="migration-title">
     <span class="migration-icon" aria-hidden="true">
@@ -28,21 +19,15 @@
     <div class="migration-summary">
         <div class="migration-heading">
             <h1 id="migration-title">Mail migration</h1>
-            <span data-migration-status class="migration-status migration-status--{{ $tone }}">{{ $label }}</span>
+            <span data-migration-status data-state="{{ $job->status }}" class="migration-status migration-status--{{ $tone }}">{{ $label }}</span>
         </div>
         <p data-migration-detail>{{ $detail }}</p>
         @include('migration-progress', ['compact' => true])
     </div>
-    @if (in_array($state, ['awaiting_authorization', 'reconnect', 'awaiting_start', 'test_requested', 'test_running'], true))
-        <div data-migration-actions class="migration-actions">
-            @if (in_array($state, ['awaiting_authorization', 'reconnect', 'awaiting_start', 'test_requested'], true))
-                <a class="button" href="{{ $invite }}" target="_blank" rel="noopener noreferrer">
-                    {{ $state === 'awaiting_authorization' ? 'Connect Google' : 'Reconnect Google' }}
-                    <span aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span>
-                </a>
-            @endif
-            <a href="{{ $refresh }}">Refresh status</a>
-        </div>
-    @endif
+    <div data-migration-actions class="migration-actions">
+        <a class="button" href="{{ $invite }}" target="_top">
+            {{ $recipientStatus['needs_connection'] ? 'Connect mailbox' : 'View migration status' }}
+        </a>
+    </div>
 </section>
 @endsection

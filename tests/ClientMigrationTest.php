@@ -25,7 +25,7 @@ final class ClientMigrationTest extends TestCase
         $this->artisan('migrator:start', ['id' => $job->id])->assertExitCode(1);
 
         $this->get($job->link)->assertStatus(303)->assertHeader('Location', $status);
-        $this->get($status)->assertOk()->assertSee('target="_blank"', false);
+        $this->get($status)->assertOk()->assertDontSee('target="_blank"', false);
         $this->get($status.'/mock/google')->assertOk()->assertSee('Simulate Google authorization');
         $this->get($status.'/mock/unknown')->assertNotFound();
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'awaiting_authorization']);
@@ -176,7 +176,7 @@ final class ClientMigrationTest extends TestCase
 
         $this->post($status.'/google')->assertNotFound();
         $this->get($job->link)->assertStatus(303);
-        $this->get($status)->assertSee('Connect your Google mailbox')->assertDontSee('Simulate Google');
+        $this->get($status)->assertSee('Connect your mailbox')->assertDontSee('Simulate Google');
         $this->post($status.'/mock/google')->assertConflict();
         $response = $this->post($status.'/google')->assertStatus(303);
         parse_str(parse_url($response->headers->get('Location'), PHP_URL_QUERY), $params);
@@ -255,8 +255,8 @@ final class ClientMigrationTest extends TestCase
         config(['migrator.operator_login' => 'operator@example.com']);
         $job = $this->invite('manual', true);
         $embed = '/embed/'.basename($job->link);
-        $this->get($embed)->assertOk()->assertSee('Google authorization needed')
-            ->assertSee('target="_blank"', false)
+        $this->get($embed)->assertOk()->assertSee('Connect your mailbox')
+            ->assertSee('target="_top"', false)
             ->assertHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https://portal.arcanetechct.com");
         $this->post($embed)->assertMethodNotAllowed();
         $this->get('/operator')->assertForbidden();
@@ -299,14 +299,14 @@ final class ClientMigrationTest extends TestCase
         $selection = ['destination' => 'destination@example.com', 'folders' => ['Arcane-IMAP-Test']];
         $this->post($start, $selection + $this->review($job->id), $headers)->assertStatus(303);
         $this->post($start, [], $headers)->assertConflict();
-        $this->get($embed)->assertSee('Queued');
+        $this->get($embed)->assertSee('Migration queued');
         $this->artisan('migrator:next-test')->expectsOutput($job->id)->assertExitCode(0);
         $scope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
         $this->artisan('migrator:imap-test', [
             'id' => $job->id, '--attempt' => $job->id, 'action' => 'claim-queued-google', '--scope-hash' => hash('sha256', $scope),
         ])
             ->expectsOutput('fixture-token')->assertExitCode(0);
-        $this->get($embed)->assertSee('Copy in progress');
+        $this->get($embed)->assertSee('Migration in progress');
 
         $result = ['id' => $job->id, '--attempt' => $job->id, 'action' => 'succeeded', '--copied' => '1', '--skipped' => '7'];
         $this->artisan('migrator:imap-test', $result + ['--rerun-copied' => '1'])->assertExitCode(1);

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Sourced by run-test. Helpers operate only on its private run directory.
+run_transfer_phases() {
+    run_phase login --justlogin
+    run_phase preview --dry
+    grep -Eq '^Messages transferred +: 0[[:space:]]+\(could be [0-9]+ without --dry mode\)' "$run/preview.log" || return 1
+    if [[ "${ARCANE_CLAIM_ACTION:-claim-google}" == claim-preflight-google ]]; then
+        artisan preflight-succeeded </dev/null || return 1
+        claimed=false
+        echo 'Preflight complete. No messages copied; operator approval is required.'
+        return 0
+    fi
+    run_phase copy
+    run_phase rerun
+}

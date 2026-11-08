@@ -19,6 +19,18 @@ final class GoogleCredentials
         ], null);
     }
 
+    public static function afterFailure(?object $job): array
+    {
+        if ($job === null || ! $job->google_oauth || $job->google_connection_id === null
+            || ! \Illuminate\Support\Carbon::parse($job->expires_at)->isFuture()
+            || ! SourceMailbox::matches($job->expected_source_email, $job->google_authorized_email)
+            || ! self::canRefresh($job)) {
+            return self::clear();
+        }
+        return ['google_token' => null, 'google_token_expires_at' => null,
+            'google_refresh_claim' => null, 'google_refresh_claim_expires_at' => null];
+    }
+
     public static function canRefresh(object $job): bool
     {
         $hasToken = $job->google_can_refresh ?? ! empty($job->google_refresh_token);
@@ -46,9 +58,9 @@ final class GoogleCredentials
         $query = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
             ->where('expires_at', '>', now())->whereColumn('expected_source_email', 'google_authorized_email');
         if ($attempt === null) {
-            return $query->whereIn('status', ['awaiting_start', 'test_requested']);
+            return $query->whereIn('status', ['awaiting_start', 'test_requested', 'preflight_requested', 'preflight_ready', 'test_failed', 'preflight_failed']);
         }
-        return $query->where('status', 'test_running')->where('active_attempt_id', $attempt)
+        return $query->whereIn('status', ['test_running', 'preflight_running'])->where('active_attempt_id', $attempt)
             ->whereExists(fn ($active) => $active->selectRaw('1')->from('migration_attempts')
                 ->where('migration_attempts.id', $attempt)->whereColumn('migration_attempts.request_id', 'migration_requests.id')
                 ->whereColumn('migration_attempts.connection_id', 'migration_requests.google_connection_id')
@@ -123,7 +135,7 @@ final class GoogleCredentials
         } catch (\Throwable $error) {
             $failure = $error instanceof TokenRefreshFailure ? $error : new TokenRefreshFailure(false);
             $values = $failure->permanent ? self::clear() : ['google_refresh_claim' => null, 'google_refresh_claim_expires_at' => null];
-            if ($failure->permanent && $job->status !== 'test_running') {
+            if ($failure->permanent && ! in_array($job->status, ['test_running', 'preflight_running'], true)) {
                 $values += ['status' => 'awaiting_start', 'queued_at' => null, 'destination_password' => null];
             }
             // Never invalidate a new connection that replaced this one during I/O.
@@ -135,7 +147,7 @@ final class GoogleCredentials
 
     public static function purgeExpired(): void
     {
-        DB::table('migration_requests')->where('expires_at', '<=', now())->update(self::clear());
+        DB::table('migration_requests')->where('expires_at', '<=', now())->update(self::clear() + ['destination_password' => null, 'approved_preflight_id' => null]);
         DB::table('migration_requests')->where('google_refresh_token_expires_at', '<=', now())->update([
             'google_refresh_token' => null, 'google_refresh_token_expires_at' => null,
         ]);

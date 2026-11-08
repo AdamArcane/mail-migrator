@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Sourced by run-test; acknowledge cancellation only after confirmed host cleanup.
+cleanup() {
+    local stopped=false remaining
+    if sudo -n docker rm -f "$name" >/dev/null 2>&1; then
+        stopped=true
+    elif remaining=$(sudo -n docker ps -aq --filter "name=^/${name}$" 2>/dev/null) && [[ -z "$remaining" ]]; then
+        stopped=true
+    fi
+    for pid in "${pids[@]}"; do
+        kill -- "-$pid" 2>/dev/null || true
+    done
+    if ! python3 worker/cleanup-relays.py "$run"; then stopped=false; fi
+    if [[ "$stopped" == true ]]; then
+        for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+    fi
+    if [[ "$stopped" != true ]]; then
+        echo 'Worker cleanup is incomplete; cancellation remains pending.' >&2
+        return
+    fi
+    if [[ "$claimed" == true ]] && artisan cancel-check </dev/null >/dev/null 2>&1; then
+        if [[ -n "$s" ]]; then
+            rm -f -- "$s/source.oauth-token" "$s/source.expires-at"
+            rmdir -- "$s" 2>/dev/null || true
+        fi
+        rm -f -- "$d/destination"
+        rmdir -- "$d" 2>/dev/null || true
+    fi
+    rm -rf -- "$run"
+    if [[ "$claimed" == true ]]; then
+        if artisan cancel-ack </dev/null >/dev/null 2>&1; then
+            cancellation_confirmed=true
+            echo 'Cancellation confirmed: worker, relays and staged credentials removed.'
+        else
+            artisan failed --reason="$failure" </dev/null || true
+        fi
+    fi
+}

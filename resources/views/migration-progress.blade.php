@@ -1,14 +1,16 @@
 @php
-    $progress = in_array($job->status, ['test_running', 'test_succeeded', 'test_failed'], true) ? $progress : null;
-    $running = in_array($job->status, ['test_requested', 'test_running'], true);
+    $progress = in_array($job->status, ['test_running', 'test_succeeded', 'test_failed', 'cancel_requested', 'cancelled'], true) ? $progress : null;
+    $running = in_array($job->status, ['test_requested', 'test_running', 'cancel_requested'], true);
     $done = $job->status === 'test_succeeded';
     $phase = $progress->phase ?? null;
     $total = $progress->messages_total ?? null;
     $copied = $progress->copied ?? $progress->messages_copied_progress ?? 0;
     $percent = $done ? 100 : ($total > 0 ? min(100, (int) floor($copied * 100 / $total)) : null);
     $compact = $compact ?? false;
-    $poll = $running || ($compact && in_array($job->status, ['awaiting_authorization', 'awaiting_start'], true));
+    $poll = in_array($job->status, ['preflight_requested', 'preflight_running'], true) || $running || ($compact && in_array($job->status, ['awaiting_authorization', 'awaiting_start', 'preflight_ready', 'preflight_failed', 'test_failed', 'cancelled'], true));
     $label = match (true) {
+        $job->status === 'cancel_requested' => 'Stopping migration',
+        $job->status === 'cancelled' => 'Migration cancelled',
         $done => 'Migration complete',
         $job->status === 'test_failed' => 'Migration needs review',
         $job->status === 'test_requested' => 'Waiting to start',
@@ -21,12 +23,18 @@
 @endphp
 <section id="migration-progress" class="migration-progress" data-poll="{{ $poll ? 'true' : 'false' }}" aria-label="Migration progress" aria-live="polite">
     @if ($running || $progress)
-        <p><strong>{{ $label }}</strong></p>
+        @if (! $compact || ! ($job->google_oauth ?? true))<p><strong>{{ $label }}</strong></p>@endif
         @if (! $compact && $job->status === 'test_failed' && isset($progress->failure_reason))
             <p role="alert">{{ (\App\Support\TestFailure::tryFrom($progress->failure_reason) ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
         @endif
         @if (! $compact)
-        @if ($total !== null)
+        @if (in_array($job->status, ['cancel_requested', 'cancelled'], true))
+            @if ($progress?->kind === 'copy')
+            <p>Last reported copied count: <strong>{{ number_format($copied) }}</strong>. Additional messages may have reached the destination before the worker stopped.</p>
+            @else
+                <p>No copy was started by this check.</p>
+            @endif
+        @elseif ($total !== null)
             <p>Messages to transfer: <strong>{{ number_format($total) }}</strong> <span class="progress-note">(preview estimate)</span></p>
             <p>
                 {{ number_format($copied) }} messages copied
@@ -42,7 +50,7 @@
         @endif
         @if ($compact && $running)
             <progress aria-label="Migration in progress"></progress>
-        @elseif (! $compact && ($done || $total > 0))
+        @elseif (! $compact && ! in_array($job->status, ['cancel_requested', 'cancelled'], true) && ($done || $total > 0))
             <progress max="100" value="{{ $percent ?? 0 }}" aria-label="Messages copied"></progress>
         @elseif (! $compact && $running)
             <progress aria-label="{{ $label }}"></progress>

@@ -13,21 +13,66 @@
     @if (session('operator_notice'))
         <p class="notice notice-success" role="status">{{ session('operator_notice') }}</p>
     @endif
-    <section class="operator-card form-card" aria-labelledby="setup-heading">
+    <section class="operator-card form-card" aria-labelledby="setup-heading" data-migration-status data-state="{{ $job->status }}">
         <h2 id="setup-heading">Migration setup</h2>
         @include('migration-progress')
         @if ($credentialError)<p class="notice notice-action" role="alert">{{ $credentialError }}</p>@endif
         <p><strong>Connected source mailbox:</strong> {{ $job->google_authorized_email ?? 'Waiting for the recipient to choose and authorize a mailbox' }}</p>
-        @if (! $active)
+        @if ($job->source_provider === 'imap' && $job->imap_host)
+            <p><strong>Source server:</strong> {{ $job->imap_host }} · {{ strtoupper($job->imap_security) }} · Port {{ $job->imap_port }}</p>
+        @endif
+        @if ($job->status === 'cancel_requested')
+            <h3>Stopping migration</h3>
+            <p>The operator requested cancellation. Waiting for confirmed worker and credential cleanup. Resume is unavailable until stopping finishes.</p>
+        @elseif ($job->status === 'cancelled')
+            <h3>Migration cancelled</h3>
+            <p>The worker has stopped. Messages already copied remain on the destination.</p>
+            <p>To resume, request a new source connection, review the original scope, run preflight and approve again.</p>
+        @elseif (! $active)
             <p>This invitation has expired or been revoked.</p>
         @elseif ($job->status === 'awaiting_authorization')
-            <p>Waiting for the recipient to authorize Google.</p>
+            <p>Waiting for the recipient to connect their source mailbox.</p>
         @elseif ($job->status === 'awaiting_start' && ! $fresh)
-            <p>Ask the recipient to reopen their invitation and reconnect Google before starting.</p>
+            <p>Ask the recipient to reopen their invitation and reconnect the source mailbox before starting.</p>
         @elseif ($job->status === 'awaiting_start' && ! $sourceApproved)
             <p>Reconnect the source mailbox before continuing.</p>
         @elseif ($job->status === 'awaiting_start' && ! $enabled)
             <p>Manual start is unavailable.</p>
+        @elseif (in_array($job->status, ['preflight_requested', 'preflight_running', 'preflight_ready', 'preflight_failed'], true))
+            <h3>Migration preflight</h3>
+            @if ($job->status === 'preflight_requested')
+                <p>Preflight queued. No messages will be copied.</p>
+            @elseif ($job->status === 'preflight_running')
+                <p>Checking connections and previewing the selected folders. No messages will be copied.</p>
+            @elseif ($job->status === 'preflight_failed')
+                <p role="alert">Preflight needs review. {{ (\App\Support\TestFailure::tryFrom($job->test_failure_reason ?? '') ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
+            @elseif ($preflight)
+                <p><strong>Estimated new messages:</strong> {{ number_format($preflight->messages_total) }}</p>
+                @php
+                    $checkedLimits = json_decode($preflight->limits, true, flags: JSON_THROW_ON_ERROR);
+                @endphp
+                <p><strong>Transfer cap:</strong> {{ number_format($checkedLimits['max_bytes'] / 1048576, 1) }} MiB</p>
+                <p><strong>Copy runtime cap:</strong> {{ $copyLimits ? number_format($copyLimits['max_seconds'] / 60, 1).' minutes' : 'Reconnect to calculate the current limit' }}</p>
+                <p><strong>Token renewal:</strong> {{ $job->source_provider === 'imap' ? 'Not needed for this password connection' : ($checkedLimits['renewable'] ? 'Available' : 'Unavailable; reconnect Google for longer migrations') }}</p>
+                <p>Checked {{ $preflight->finished_at }} UTC · Valid until {{ $preflight->valid_until }} UTC</p>
+                <p>New mail may change the estimate. Destination storage quota has not been checked.</p>
+                @if ($preflightCurrent)
+                    <form method="post" action="{{ route('operator.preflight.approve', ['id' => $job->id], false) }}">
+                        @csrf
+                        <input type="hidden" name="preflight_id" value="{{ $preflight->id }}">
+                        <p>Review the source, destination, folders and limits before approving the copy.</p>
+                        <button type="submit">{{ $retryScope !== null ? 'Resume migration' : 'Start migration' }}</button>
+                    </form>
+                @else
+                    <p role="alert">This preflight is no longer current. Run preflight again before starting.</p>
+                @endif
+            @endif
+            @if (in_array($job->status, ['preflight_requested', 'preflight_ready'], true))
+                <form method="post" action="{{ route('operator.preflight.reset', ['id' => $job->id], false) }}">
+                    @csrf
+                    <button type="submit">Review setup and repeat preflight</button>
+                </form>
+            @endif
         @elseif ($job->status === 'awaiting_start' && $retryScope !== null)
             @php
                 $resumeAccount = ($retryScope['managed_destination'] ?? false) ? $savedDestinations->first(
@@ -55,15 +100,15 @@
                 @if ($folders === null)
                     <p role="alert">Could not check the original source folders. Refresh setup to try again.</p>
                 @else
-                    <button type="submit">Resume migration</button>
+                    <button type="submit">{{ $preflightRequired ? 'Run preflight to resume' : 'Resume migration' }}</button>
                 @endif
             </form>
         @elseif ($job->status === 'awaiting_start')
             <p><a href="{{ route('operator.setup', ['id' => $job->id, 'refresh_folders' => 1], false) }}">Refresh source folders</a></p>
             @if ($folders === null)
-                <p role="alert">Could not list folders from the connected Google mailbox. Refresh the list to try again.</p>
+                <p role="alert">Could not list folders from the connected source mailbox. Refresh the list to try again.</p>
             @elseif ($folders === [])
-                <p>No folders are visible over IMAP. Check the Gmail account’s IMAP settings, then refresh the list.</p>
+                <p>No folders are visible over IMAP. Check the source account’s IMAP settings, then refresh the list.</p>
             @else
                 @php
                     $selectedFolders = old('folders', $scope['folders'] ?? []);
@@ -122,7 +167,7 @@
                         @endforeach
                     </fieldset>
                     <p>Review the connected source mailbox, destination, and selected folders before starting. Your approval applies to this connection; reconnecting requires a new review.</p>
-                    <div class="form-actions"><button type="submit">Start migration</button></div>
+                    <div class="form-actions"><button type="submit">{{ $preflightRequired ? 'Run preflight' : 'Start migration' }}</button></div>
                 </form>
             @endif
         @else
@@ -134,6 +179,13 @@
                 default => 'Pending',
             } }}</p>
         @endif
+        @if (in_array($job->status, [...\App\Support\MigrationCancellation::QUEUED, ...\App\Support\MigrationCancellation::RUNNING], true))
+            <form method="post" action="{{ route('operator.cancel', ['id' => $job->id], false) }}">
+                @csrf
+                <p>Cancellation stops future work and disconnects the source mailbox. Messages already copied remain on the destination. Resuming after cancellation requires reconnecting the source mailbox.</p>
+                <button type="submit">Cancel {{ str_starts_with($job->status, 'preflight_') ? 'preflight' : 'migration' }}</button>
+            </form>
+        @endif
         @if ($scope !== null && $job->status !== 'awaiting_start')
             <p><strong>Migration destination:</strong> {{ $scope['destination'] }} · {{ $scope['destination_host'] }}</p>
             <p><strong>Saved folders:</strong> {{ implode(', ', array_map(\App\Support\SourceFolders::displayName(...), $scope['folders'])) }}</p>
@@ -141,13 +193,21 @@
         @if ($job->test_rerun_copied !== null)
             <p>{{ number_format($job->test_messages_copied) }} copied · {{ number_format($job->test_messages_skipped) }} skipped · {{ number_format($job->test_rerun_copied) }} copied on rerun</p>
         @endif
-        @if ($job->status === 'test_failed')
+        @if (in_array($job->status, ['test_failed', 'preflight_failed', 'cancelled'], true))
             <p>{{ (\App\Support\TestFailure::tryFrom($job->test_failure_reason ?? '') ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
             @if ($active && $enabled)
+                @if ($fresh && $job->status !== 'cancelled')
+                    <p>The saved source connection can be reused. The recipient does not need to reconnect.</p>
+                    <form method="post" action="{{ route('operator.retry', ['id' => $job->id], false) }}">
+                        @csrf
+                        <button type="submit">Review and retry</button>
+                    </form>
+                @else
                 <form method="post" action="{{ route('operator.reauthorize', ['id' => $job->id], false) }}">
                     @csrf
                     <button type="submit">Request fresh authorization</button>
                 </form>
+                @endif
             @endif
         @endif
     </section>
@@ -157,12 +217,15 @@
             @foreach ($attempts as $attempt)
                 @php($attemptScope = \App\Support\TestJobScope::decode($attempt->scope))
                 <article>
-                    <p><strong>{{ ucfirst($attempt->status) }}</strong> · Started {{ $attempt->started_at }} UTC</p>
-                    @if ($attempt->status === 'running' && $attempt->phase)
+                    <p><strong>{{ $attempt->kind === 'preflight' ? 'Preflight: ' : '' }}{{ ucfirst($attempt->status) }}</strong> · Started {{ $attempt->started_at }} UTC</p>
+                    @if (in_array($attempt->status, ['running', 'cancelling'], true) && $attempt->phase)
                         <p>Current step: {{ ['login' => 'Checking connections', 'preview' => 'Previewing migration', 'copy' => 'Copying messages', 'rerun' => 'Verifying migration'][$attempt->phase] ?? 'Working' }}</p>
                         <p>Last activity {{ $attempt->last_heartbeat_at }} UTC · Runtime limit {{ $attempt->hard_deadline_at }} UTC</p>
                     @endif
                     @if ($attempt->finished_at)<p>Finished {{ $attempt->finished_at }} UTC</p>@endif
+                    @if ($attempt->kind === 'copy' && in_array($attempt->status, ['cancelling', 'cancelled'], true))
+                        <p>Last reported copied: {{ number_format($attempt->messages_copied_progress) }} (partial count; final total unavailable).</p>
+                    @endif
                     @if ($attemptScope)
                         <p>{{ $attemptScope['destination'] }} · {{ $attemptScope['destination_host'] }}</p>
                         <p>{{ implode(', ', array_map(\App\Support\SourceFolders::displayName(...), $attemptScope['folders'])) }}</p>

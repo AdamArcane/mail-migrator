@@ -37,7 +37,7 @@ final class TestJobScope
             ? MigrationDestination::validEndpoint($scope['destination_host'], $scope['destination'])
             : (self::destinations()[$scope['destination']] ?? null) === $scope['destination_host'];
 
-        return SourceMailbox::valid($scope['source'])
+        return SourceConnection::validScope($scope)
             && $destinationApproved
             && $scope['folders'] !== []
             && count($scope['folders']) <= SourceFolders::MAX_SELECTION

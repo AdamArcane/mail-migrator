@@ -10,7 +10,7 @@ use App\Support\TestInvitation;
 use App\Support\TestJobScope;
 use App\Support\EmailAlerts;
 use App\Support\SourceMailbox;
-use App\Support\GoogleCredentials;
+use App\Support\SourceConnection;
 use App\Support\TokenRefreshFailure;
 use App\Support\WorkerLimits;
 
@@ -92,7 +92,7 @@ Artisan::command('migrator:revoke {id}', function (): int {
     $updated = DB::table('migration_requests')
         ->where('id', $this->argument('id'))
         ->where('expires_at', '>', $now)
-        ->update(GoogleCredentials::clear() + [
+        ->update(SourceConnection::clear() + [
             'expires_at' => $now,
             'operator_invitation_token' => null,
             'google_state_hash' => null,
@@ -120,10 +120,10 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
         $this->error('A valid worker attempt UUID is required.');
         return 1;
     }
-    if (in_array($action, ['claim-google', 'claim-queued-google', 'renew-token'], true)) {
+    if (in_array($action, ['claim-google', 'claim-queued-google', 'claim-preflight-google', 'renew-token'], true)) {
         if ($action !== 'renew-token') {
             $candidate = DB::table('migration_requests')->where('id', $this->argument('id'))
-                ->where('status', $action === 'claim-google' ? 'awaiting_start' : 'test_requested');
+                ->where('status', $action === 'claim-google' ? 'awaiting_start' : ($action === 'claim-preflight-google' ? 'preflight_requested' : 'test_requested'));
             if ($action === 'claim-google') {
                 $candidate->whereNull('operator_invitation_token')->whereNull('test_job_scope');
             }
@@ -133,7 +133,7 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             }
         }
         try {
-            app(GoogleCredentials::class)->fresh($this->argument('id'), $action === 'renew-token' ? $workerAttempt : null);
+            app(SourceConnection::class)->fresh($this->argument('id'), $action === 'renew-token' ? $workerAttempt : null);
         } catch (TokenRefreshFailure $error) {
             $this->error($error->getMessage());
             return 1;
@@ -155,6 +155,13 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             $this->error('This attempt ID has already been used.');
             return 1;
         }
+        if ($action === 'cancel-check') {
+            return DB::table('migration_requests')->where('id', $this->argument('id'))
+                ->where('active_attempt_id', $attempt)->where('status', 'cancel_requested')->exists() ? 0 : 1;
+        }
+        if ($action === 'cancel-ack') {
+            return \App\Support\MigrationCancellation::confirmStopped($this->argument('id'), $attempt) ? 0 : 1;
+        }
         if ($action === 'progress') {
             $total = $this->option('total');
             $copied = $this->option('copied');
@@ -166,10 +173,16 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             return \App\Support\MigrationProgress::report($this->argument('id'), $attempt,
                 $total === null ? null : (int) $total, $copied === null ? null : (int) $copied) ? 0 : 1;
         }
+        if ($action === 'preflight-succeeded') {
+            return \App\Support\MigrationPreflight::finish($this->argument('id'), $attempt) ? 0 : 1;
+        }
         if (in_array($action, ['check', 'heartbeat', 'metadata', 'renew-token'], true)) {
             if ($action === 'heartbeat') {
                 $phase = $this->option('phase');
                 if ($phase !== null && ! in_array($phase, ['login', 'preview', 'copy', 'rerun'], true)) {
+                    return 1;
+                }
+                if (in_array($phase, ['copy', 'rerun'], true) && MigrationAttempt::live($attempt, $this->argument('id'))->where('kind', 'preflight')->exists()) {
                     return 1;
                 }
                 return MigrationAttempt::heartbeat($attempt, $this->argument('id'), $phase) ? 0 : 1;
@@ -180,7 +193,7 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             }
             if ($action === 'metadata') {
                 $limits = json_decode($active->limits, true, flags: JSON_THROW_ON_ERROR);
-                $this->line(json_encode($limits + ['hard_deadline' => strtotime($active->hard_deadline_at)], JSON_THROW_ON_ERROR));
+                $this->line(json_encode($limits + ['hard_deadline' => strtotime($active->hard_deadline_at), 'kind' => $active->kind], JSON_THROW_ON_ERROR));
             } elseif ($action === 'renew-token') {
                 $credentials = $request->first(['google_token', 'google_token_expires_at']);
                 if ($credentials->google_token === null || $credentials->google_token_expires_at === null) {
@@ -192,23 +205,25 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             return 0;
         }
 
-        if (in_array($action, ['claim-google', 'claim-queued-google'], true)) {
+        if (in_array($action, ['claim-google', 'claim-queued-google', 'claim-preflight-google'], true)) {
             $claim = $request->where('google_oauth', true)
-                ->where('status', $action === 'claim-google' ? 'awaiting_start' : 'test_requested')->where('expires_at', '>', $now)
-                ->where('google_token_expires_at', '>', $now->copy()->addMinutes(5));
+                ->where('status', $action === 'claim-google' ? 'awaiting_start' : ($action === 'claim-preflight-google' ? 'preflight_requested' : 'test_requested'))->where('expires_at', '>', $now)
+                ->where(fn ($credentials) => $credentials
+                    ->where(fn ($imap) => $imap->where('source_provider', 'imap')->whereNotNull('imap_password'))
+                    ->orWhere(fn ($google) => $google->where('source_provider', 'google')->where('google_token_expires_at', '>', $now->copy()->addMinutes(5))));
             if ($action === 'claim-google') {
                 // The direct runner is reserved for legacy CLI invitations.
-                $claim->whereNull('operator_invitation_token')->whereNull('test_job_scope');
+                $claim->where('source_provider', 'google')->whereNull('operator_invitation_token')->whereNull('test_job_scope');
             }
             $job = $claim->first();
-            $encrypted = $job->google_token ?? null;
+            $imapSource = $job !== null && SourceConnection::isImap($job);
+            $encrypted = $imapSource ? $job->imap_password : ($job->google_token ?? null);
             if ($encrypted === null) {
                 $this->error('An eligible Google test request needs fresh browser consent.');
 
                 return 1;
             }
-            if (! SourceMailbox::valid($job->expected_source_email)
-                || ! SourceMailbox::matches($job->expected_source_email, $job->google_authorized_email)) {
+            if (! SourceConnection::matches($job)) {
                 $this->error('The mailbox connection changed and needs fresh operator approval.');
                 return 1;
             }
@@ -216,12 +231,14 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                 ->where('google_authorized_email', $job->google_authorized_email);
 
             $password = null;
-            if ($action === 'claim-queued-google') {
+            $scope = null;
+            if (in_array($action, ['claim-queued-google', 'claim-preflight-google'], true)) {
                 $scope = TestJobScope::decode($job->test_job_scope);
                 $expected = hash('sha256', json_encode($scope, JSON_THROW_ON_ERROR));
-                if (! hash_equals($expected, (string) $this->option('scope-hash'))
+                if (($action === 'claim-preflight-google' && $scope === null)
+                    || ! hash_equals($expected, (string) $this->option('scope-hash'))
                     || ($scope !== null && (! TestJobScope::approved($scope)
-                        || ! SourceMailbox::matches($job->expected_source_email, $scope['source'] ?? null)))) {
+                        || ! SourceConnection::matchesScope($job, $scope)))) {
                     $this->error('The queued test scope changed or is no longer approved.');
 
                     return 1;
@@ -237,19 +254,51 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                     $claim->where('destination_password', $job->destination_password);
                 }
             }
+            $isPreflight = $action === 'claim-preflight-google';
+            if ($scope !== null && ! ($scope['managed_destination'] ?? false)
+                && ($isPreflight || \App\Support\MigrationPreflight::required($job))) {
+                $secret = stream_get_contents(STDIN, 2048);
+                if ($secret === false || $secret === '' || strlen($secret) >= 2048) {
+                    return 1;
+                }
+                $credentialVersion = hash_hmac('sha256', $secret, (string) config('app.key'));
+                if (! $isPreflight) {
+                    $checkedVersion = DB::table('migration_attempts')->where('id', $job->approved_preflight_id)->value('destination_version');
+                    if (! is_string($checkedVersion) || ! hash_equals($checkedVersion, $credentialVersion)) {
+                        DB::table('migration_attempts')->where('id', $job->approved_preflight_id)->update(['valid_until' => now()]);
+                        DB::table('migration_requests')->where('id', $job->id)->where('status', 'test_requested')->update([
+                            'status' => 'preflight_ready', 'approved_preflight_id' => null, 'updated_at' => now(),
+                        ]);
+                        $this->error('The destination credential changed. Repeat preflight.');
+                        return 1;
+                    }
+                }
+            }
+            if (! $isPreflight && \App\Support\MigrationPreflight::required($job)
+                && \App\Support\MigrationPreflight::current($job) === null) {
+                $this->error('A current, operator-approved preflight is required.');
+                return 1;
+            }
             $limits = WorkerLimits::forRequest($job);
+            if ($isPreflight) {
+                $limits['max_seconds'] = min($limits['max_seconds'], \App\Support\MigrationPreflight::RUN_SECONDS);
+            }
             $token = Crypt::decryptString($encrypted);
-            $updated = $claim->where('google_token', $encrypted)->update([
-                'status' => 'test_running',
+            $updated = $claim->where($imapSource ? 'imap_password' : 'google_token', $encrypted)->where('google_connection_id', $job->google_connection_id)->update([
+                'status' => $isPreflight ? 'preflight_running' : 'test_running',
                 'queued_at' => $now,
                 'updated_at' => $now,
                 'google_state_hash' => null,
-                'google_token' => $limits['renewable'] ? $encrypted : null,
-                'google_token_expires_at' => $limits['renewable'] ? $job->google_token_expires_at : null,
-                'destination_password' => null,
+                'google_token' => ! $imapSource && ($isPreflight || $limits['renewable']) ? $encrypted : null,
+                'imap_password' => $imapSource ? $encrypted : null,
+                'google_token_expires_at' => ! $imapSource && ($isPreflight || $limits['renewable']) ? $job->google_token_expires_at : null,
+                'destination_password' => $isPreflight ? $job->destination_password : null,
             ]);
             if ($updated === 1) {
-                MigrationAttempt::record($attempt, $this->argument('id'), $limits);
+                MigrationAttempt::record($attempt, $this->argument('id'), $limits, $isPreflight ? 'preflight' : 'copy');
+                if ($isPreflight && isset($credentialVersion)) {
+                    DB::table('migration_attempts')->where('id', $attempt)->update(['destination_version' => $credentialVersion]);
+                }
                 $this->line($token);
                 if ($password !== null) {
                     $this->output->writeln($password, \Symfony\Component\Console\Output\OutputInterface::OUTPUT_RAW);
@@ -269,8 +318,12 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                 return 1;
             }
 
+            $preflightAttempt = MigrationAttempt::live($attempt, $this->argument('id'))->where('kind', 'preflight')->exists();
+            if ($preflightAttempt && $action === 'succeeded') {
+                return 1;
+            }
             $result = [
-                'status' => 'test_'.$action,
+                'status' => $preflightAttempt ? 'preflight_failed' : 'test_'.$action,
                 'test_failure_reason' => $reason ?? ($action === 'failed' ? TestFailure::Interrupted->value : null),
                 'updated_at' => $now,
             ];
@@ -295,8 +348,9 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             $live = DB::table('migration_attempts')->where('id', $attempt)
                 ->where('request_id', $this->argument('id'))->where('status', 'running')
                 ->where('deadline_at', '>', $now)->where('hard_deadline_at', '>', $now)->exists();
+            $credentials = $action === 'failed' ? SourceConnection::afterFailure((clone $request)->first()) : SourceConnection::clear();
             $updated = $live ? $request->where('active_attempt_id', $attempt)
-                ->where('status', 'test_running')->update($result + GoogleCredentials::clear()) : 0;
+                ->whereIn('status', ['test_running', 'preflight_running'])->update($result + $credentials + ['destination_password' => null]) : 0;
             if ($updated === 1) {
                 DB::table('migration_attempts')->where('id', $attempt)->update([
                     'status' => $action, 'finished_at' => $now,
@@ -307,7 +361,7 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                 ]);
             }
         } else {
-            $this->error('Expected claim, claim-google, claim-queued-google, check, heartbeat, metadata, renew-token, succeeded, or failed.');
+            $this->error('Expected a worker claim, check, heartbeat, metadata, renew-token, progress, preflight-succeeded, succeeded, or failed.');
 
             return 1;
         }
@@ -330,22 +384,36 @@ Artisan::command('migrator:recover-tests', function (): void {
 })->purpose('Fail expired worker attempts without retrying mailbox copies');
 
 Artisan::command('migrator:next-test', function (): void {
-    GoogleCredentials::purgeExpired();
+    SourceConnection::purgeExpired();
     MigrationAttempt::recover();
+    if (DB::table('migration_requests')->where('status', 'cancel_requested')->exists()) {
+        $this->line('cancel_cleanup');
+        return;
+    }
     $now = now();
+    DB::table('migration_requests')->where('status', 'preflight_ready')
+        ->whereIn('active_attempt_id', DB::table('migration_attempts')->where('kind', 'preflight')->where('valid_until', '<=', $now)->select('id'))
+        ->update(['status' => 'awaiting_start', 'destination_password' => null, 'approved_preflight_id' => null, 'updated_at' => $now]);
     $cutoff = $now->copy()->addMinutes(5);
     $queued = DB::table('migration_requests')->where('google_oauth', true)
-        ->where('start_policy', 'manual')->where('status', 'test_requested');
-    (clone $queued)->where(fn ($invalid) => $invalid->where('expires_at', '<=', $now)
-        ->orWhereNull('expected_source_email')->orWhereNull('google_authorized_email')
-        ->orWhereColumn('expected_source_email', '!=', 'google_authorized_email')
-        ->orWhere(fn ($credentials) => $credentials
-            ->where(fn ($access) => $access->whereNull('google_token')->orWhereNull('google_token_expires_at')->orWhere('google_token_expires_at', '<=', $cutoff))
-            ->where(fn ($refresh) => $refresh->whereNull('google_refresh_token')->orWhere('google_refresh_token_expires_at', '<=', $now))))
-        ->update(GoogleCredentials::clear() + [
-            'status' => 'awaiting_start', 'destination_password' => null, 'updated_at' => $now,
-        ]);
-    $id = GoogleCredentials::whereUsable($queued->where('expires_at', '>', $now))
+        ->where('start_policy', 'manual')->whereIn('status', ['test_requested', 'preflight_requested']);
+    foreach ((clone $queued)->get() as $candidate) {
+        if (\Illuminate\Support\Carbon::parse($candidate->expires_at)->isPast() || ! SourceConnection::usable($candidate)) {
+            DB::table('migration_requests')->where('id', $candidate->id)->where('status', $candidate->status)
+                ->where('google_connection_id', $candidate->google_connection_id)
+                ->where('google_token', $candidate->google_token)->where('imap_password', $candidate->imap_password)
+                ->update(SourceConnection::clear() + ['status' => 'awaiting_start', 'destination_password' => null, 'updated_at' => $now]);
+        }
+    }
+    foreach ((clone $queued)->where('status', 'test_requested')->get() as $candidate) {
+        if (\App\Support\MigrationPreflight::required($candidate) && \App\Support\MigrationPreflight::current($candidate) === null) {
+            DB::table('migration_requests')->where('id', $candidate->id)->where('status', 'test_requested')->update([
+                'status' => 'awaiting_start', 'approved_preflight_id' => null,
+                'destination_password' => null, 'updated_at' => now(),
+            ]);
+        }
+    }
+    $id = SourceConnection::whereUsable($queued->where('expires_at', '>', $now))
         ->orderBy('queued_at')->value('id');
     if ($id !== null) {
         $this->line($id);
@@ -355,8 +423,8 @@ Artisan::command('migrator:next-test', function (): void {
 Artisan::command('migrator:test-scope {id}', function (): int {
     $job = DB::table('migration_requests')->where('id', $this->argument('id'))
         ->where('start_policy', 'manual')
-        ->whereIn('status', ['awaiting_start', 'test_requested'])->where('expires_at', '>', now())
-        ->first(['test_job_scope', 'expected_source_email', 'google_oauth']);
+        ->whereIn('status', ['awaiting_start', 'test_requested', 'preflight_requested'])->where('expires_at', '>', now())
+        ->first();
     if ($job === null) {
         $this->error('No eligible manual test request.');
 
@@ -364,9 +432,9 @@ Artisan::command('migrator:test-scope {id}', function (): int {
     }
 
     $scope = TestJobScope::decode($job->test_job_scope);
-    if (($job->google_oauth && ! SourceMailbox::valid($job->expected_source_email))
+    if (($job->google_oauth && ! SourceConnection::matches($job))
         || ($scope !== null && (! TestJobScope::approved($scope)
-            || ! SourceMailbox::matches($job->expected_source_email, $scope['source'] ?? null)))) {
+            || ! SourceConnection::matchesScope($job, $scope)))) {
         $this->error('The configured mailbox or folder is no longer approved.');
 
         return 1;
@@ -379,12 +447,14 @@ Artisan::command('migrator:test-scope {id}', function (): int {
 
 Artisan::command('migrator:test-source {id}', function (): int {
     $job = DB::table('migration_requests')->where('id', $this->argument('id'))
-        ->where('start_policy', 'manual')->whereIn('status', ['awaiting_start', 'test_requested'])
-        ->where('expires_at', '>', now())->first(['expected_source_email', 'google_oauth']);
-    if ($job === null || ($job->google_oauth && ! SourceMailbox::valid($job->expected_source_email))) {
+        ->where('start_policy', 'manual')->whereIn('status', ['awaiting_start', 'test_requested', 'preflight_requested'])
+        ->where('expires_at', '>', now())->where('source_provider', 'google')->first(['expected_source_email', 'google_oauth']);
+    if ($job === null || ($job->google_oauth && ! SourceConnection::matches($job))) {
         $this->error('No eligible source mailbox for this request.');
         return 1;
     }
     $this->line($job->google_oauth ? $job->expected_source_email : 'null');
     return 0;
 })->purpose('Read the verified source mailbox for the legacy direct runner');
+
+require __DIR__.'/preflight-console.php';

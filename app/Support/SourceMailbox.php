@@ -37,7 +37,7 @@ final class SourceMailbox
 
     public static function retrySource(string $id): ?string
     {
-        $attempt = \Illuminate\Support\Facades\DB::table('migration_attempts')->where('request_id', $id)->orderBy('started_at')->orderBy('id')->first(['scope']);
+        $attempt = \Illuminate\Support\Facades\DB::table('migration_attempts')->where('request_id', $id)->where('kind', 'copy')->orderBy('started_at')->orderBy('id')->first(['scope']);
         if ($attempt === null) {
             return null;
         }
@@ -45,6 +45,10 @@ final class SourceMailbox
         $source = $scope['source'] ?? \Illuminate\Support\Facades\DB::table('migration_requests')->where('id', $id)->value('expected_source_email');
         // Legacy unscoped attempts retain their verified connection snapshot.
         // A missing identity must never reopen unrestricted account selection.
+        if (($scope['source_provider'] ?? 'google') === 'imap') {
+            abort_unless(SourceConnection::validScope($scope), 409, 'The original IMAP endpoint needs operator review.');
+            return $scope['source'];
+        }
         abort_unless(self::valid($source), 409, 'The original source mailbox needs operator review.');
         return self::normalize($source);
     }
