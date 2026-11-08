@@ -8,8 +8,8 @@ use Illuminate\Support\Str;
 final class EmailAlerts
 {
     public const OPERATIONS = [
-        'dispatcher_failed' => 'The migration dispatcher failed. Check the worker service before starting another migration.',
-        'dispatcher_disabled' => 'The migration dispatcher timer is not active. Queued migrations will not start.',
+        'dispatcher_failed' => 'The migration dispatcher failed. Review the Laravel queue and migration attempt before starting another migration.',
+        'dispatcher_disabled' => 'The Laravel scheduler or migration queue is not responding. Queued migrations will not start.',
     ];
 
     public function __construct(private NotificationMailer $mailer) {}

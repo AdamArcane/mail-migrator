@@ -44,7 +44,7 @@ def stop_relays(directory, timeout=3):
 def main():
     import re
     directory = pathlib.Path(sys.argv[1])
-    if directory.parent != pathlib.Path('/run/arcane-imap-secrets') or not re.fullmatch(r'relay\.[A-Za-z0-9]{8}', directory.name):
+    if directory.parent != pathlib.Path(os.environ.get('ARCANE_WORKER_ROOT', str(pathlib.Path(__file__).resolve().parents[1] / 'storage/framework/worker'))).resolve() or not re.fullmatch(r'relay\.[A-Za-z0-9]{8}', directory.name):
         return 2
     if directory.is_symlink() or directory.stat().st_uid != os.getuid():
         return 2

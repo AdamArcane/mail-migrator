@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Sourced after changing into the repository. No host service or sudo required.
+export ARCANE_WORKER_ROOT=${ARCANE_WORKER_ROOT:-"$PWD/storage/framework/worker"}
+mkdir -p -- "$ARCANE_WORKER_ROOT"
+[[ ! -L "$ARCANE_WORKER_ROOT" && "$(stat -c '%u:%a' "$ARCANE_WORKER_ROOT")" == "$(id -u):700" ]] || {
+    chmod 700 -- "$ARCANE_WORKER_ROOT"
+    [[ ! -L "$ARCANE_WORKER_ROOT" && "$(stat -c '%u:%a' "$ARCANE_WORKER_ROOT")" == "$(id -u):700" ]] || exit 1
+}

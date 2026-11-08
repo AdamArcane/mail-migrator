@@ -2,7 +2,68 @@
 
 Updated November 8, 2026.
 
-## Current runtime — native development
+## Native setup for fresh clones
+
+`bash setup.sh` installs Debian/Ubuntu or Arch system dependencies, installs
+locked Composer packages, creates configuration/key/database only for a fresh
+installation, then starts the Laravel-managed runtime in the background. It
+leaves a running instance alone, preserves existing configuration and records,
+and refuses missing existing databases/keys and unreviewed migrations. See the
+README for the dependency table, supported OS versions and access configuration.
+
+The reviewed imapsync 2.326 Perl source and license are bundled under
+`third_party/imapsync`, verified by checksum during setup and exposed read-only
+inside the native sandbox. No Docker download is needed for native installation.
+The setup preflight checks the tool inside a private namespace including `/proc`;
+hosts that disallow that isolation fail before configuration/database creation.
+Fresh Debian package installation and app startup were exercised in a disposable
+image; its nested container policy blocked the later native `/proc` probe, which
+is now part of the earlier preflight. Native isolation passed on the host.
+
+`python3 tests/setup_smoke.py` verifies fresh bootstrap/start, safe repeat runs,
+existing config/key/credential/data preservation, refusal of pending migrations,
+missing database/key safety and bundled-tool checksum enforcement. The current
+running instance was also verified to remain unchanged on setup rerun. The 119
+Laravel and 27 Python regression tests passed. Changes remain uncommitted.
+
+## Current runtime — Laravel-managed development
+
+Run `composer dev` for web + Laravel queue listener + Laravel scheduler, or
+`composer dev -- --background` for a detached session. Controls are
+`php artisan migrator:dev status`, `stop`, and `restart --background`. Native
+execution needs no systemd units, cron entries, sudo rights or Docker daemon.
+The old web/PHP/queue services and both polling timers are disabled. Native dev
+starts manually after reboot. Tailscale Serve and loopback port 8080 are unchanged.
+
+Schedules now live in `routes/console.php`. They enqueue a unique migration job
+every 15 seconds and check notifications each minute. Runtime health uses Laravel
+heartbeats and failed jobs. The development listener reloads code for each job.
+The transfer engine retains approval, preflight, attempt fencing, progress, token
+renewal and cancellation. Native imapsync uses unprivileged Bubblewrap and direct
+process supervision with PID identity checks; no `systemd-run` calls remain.
+
+Docker distribution packages web, queue, scheduler and a separate network-disabled
+transfer service, with no host worker scripts/services or Docker socket mount.
+Only the transfer runtime volume is shared with imapsync; app keys and database
+are excluded. See `docs/native-development.md` and `AGENTS.md` for current commands.
+
+The active database remains `/var/lib/migrator/database.sqlite`. `.env`, keys,
+OAuth/SMTP settings and all existing application table fingerprints were checked
+unchanged before cutover. No schema migration was needed. The old stopped Docker
+volume remains a snapshot, not a live replica. Changes remain uncommitted.
+
+Validation: 119 Laravel tests / 1,737 assertions and 27 Python tests passed.
+Native TLS/isolation/cancellation fixtures and development start/duplicate-start/
+schedule/queue/restart/stop checks passed. The built Compose package passed web,
+scheduler, queue, sidecar TLS, confirmed cancellation and graceful shutdown checks
+using disposable configuration and volumes. Existing HTTPS/operator access and
+live source edits passed. Final preservation checks matched every original record
+and `.env`; only expected notification scan timestamps advanced. No real mailbox
+copy or manual external test email was initiated.
+
+The earlier sections below describe superseded deployment arrangements.
+
+## Previous transition — native host services
 
 The active app now runs directly from `/home/deploy/arcane-mail-migrator` through
 `arcane-mail-web.service` (Nginx) and `arcane-mail-php.service` (PHP-FPM 8.5).

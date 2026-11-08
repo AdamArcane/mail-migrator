@@ -7,58 +7,151 @@ connection, destination and folders before starting a copy. Reconnecting require
 a new review. Workers retain attempt history and verify a duplicate-free rerun.
 The current development environment is accessible only through Tailscale.
 
-## Run locally
+## Clone and run natively
 
-The existing environment is already configured: edit source and refresh the
-browser. See [native setup and optional Docker](docs/native-development.md) for
-host dependencies, services, worker isolation and migration of an existing install.
-
-For a **new** local checkout with PHP 8.4+ and Composer installed:
-
-```sh
-umask 077
-cp .env.example .env
-composer install
-mkdir -p bootstrap/cache storage/framework/views storage/framework/sessions storage/framework/cache/data storage/logs
-touch database/database.sqlite
-```
-
-Set `DB_DATABASE` in the new `.env` to the absolute path of that SQLite file and
-set `APP_URL=http://localhost:8080` and `SESSION_SECURE_COOKIE=false` for a local
-HTTP preview. Generate a key only for a new installation; preserve existing keys.
+Use a non-root Linux account with Git, internet access and sudo permission to
+install packages. Automatic dependency installation supports **Debian 13+,
+Ubuntu 26.04+ and current Arch Linux**. Keep Arch's system/package database up to
+date before setup; the script does not perform a full system upgrade. Other Linux
+distributions can use `--skip-system` after installing the dependencies below.
 
 ```sh
-php artisan key:generate
-php artisan migrate
-php artisan serve --host=127.0.0.1 --port=8080
+git clone https://github.com/AdamArcane/arcane-mail-migrator.git
+cd arcane-mail-migrator
+bash setup.sh
 ```
 
-In another terminal, run `php artisan migrator:invite`. The invitation grants
-access to that request for seven days. Share it only with its intended recipient
-and keep it out of logs and tickets. Real mailbox transfers require the native
-worker setup, provider configuration and explicit operator approval.
+After cloning, **`bash setup.sh` is the only setup/start command**. Run it on the
+machine that will execute the app, not through a mount of another server's
+checkout. It requests sudo for package installation, installs the locked Composer
+packages, validates the bundled imapsync and native isolation, creates missing
+runtime directories, and prepares a fresh private `.env`, random application key
+and SQLite database. It then starts the web server, Laravel queue listener and
+scheduler in the background. No Docker, npm, SQL server or host service setup is
+required for this native workflow.
 
-`MIGRATOR_START_POLICY=manual` is the default. For mock requests, use
-`php artisan migrator:start <request-id>`. Each request retains the policy it was
-created with; real transfers retain their operator review and preflight checks.
+Check [http://localhost:8080/up](http://localhost:8080/up) for application health.
+The listener is loopback-only; on a remote server use SSH forwarding or the
+existing Tailscale setup. `/` is not a landing page. Operator access and real
+mailbox connections require your own settings, described below.
 
-Use `php artisan migrator:revoke <request-id>` to disable an invitation and its
-existing status sessions.
+### Existing installations and reruns
+
+Setup **does not overwrite existing `.env` files, application keys, databases or
+worker credentials**. A running instance is left unchanged, including its
+installed dependencies. Stop it before using setup for maintenance. Existing
+stopped databases must have a current schema: pending migrations are reported
+for explicit review rather than automatically applied to existing data. A missing
+existing database or missing matching key/configuration causes setup to stop
+instead of silently creating a replacement. Restore the correct files before
+continuing. New empty databases are initialized automatically.
+
+On Arch, missing PHP extensions may be enabled in a **new**
+`/etc/php/conf.d/99-arcane-mail-migrator.ini`; existing PHP INI files are never
+replaced. If that file already exists but configuration still needs changes,
+setup stops for review. System package installation preserves locally modified
+package configuration files.
+
+Optional setup commands:
+
+```sh
+bash setup.sh --port=8081          # use another local port for a fresh install
+bash setup.sh --no-start           # install and prepare only
+bash setup.sh --skip-system        # use already-installed system dependencies
+bash setup.sh --plan               # show required package names without changes
+```
+
+`--port` sets the initial URL only when creating a new `.env`; an existing
+`APP_URL` is preserved. `--skip-system` still validates every required dependency
+and installs locked Composer packages when the app is stopped.
+
+## Required dependencies
+
+The setup script installs the system packages and runs `composer install`.
+**Composer manages PHP packages; there is no npm dependency or JavaScript build.**
+
+| Dependency | Purpose |
+| --- | --- |
+| PHP **8.4+** CLI | Laravel, development web server, queue listener and scheduler |
+| PHP extensions: ctype, curl, DOM, fileinfo, filter, hash, iconv, JSON, libxml, mbstring, OpenSSL, pcntl, PCRE, PDO/PDO SQLite, Phar, posix, session, sodium, sqlite3, tokenizer, XML/XMLReader/XMLWriter | Application, process control, encryption and SQLite access |
+| Composer | Installs Laravel 13 and other PHP dependencies from `composer.lock` |
+| SQLite library/PHP driver | A persistent database file; **no MySQL or PostgreSQL service is needed** |
+| Python 3 | Transfer supervision, cancellation and detached startup |
+| Perl and imapsync **2.326** | Mailbox copying; the reviewed imapsync source is [bundled](third_party/imapsync/README.md) and checksum-verified |
+| Perl modules | IMAPClient, IO::Socket::SSL, Encode::IMAPUTF7, File::Copy::Recursive, File::Tail, IO::Tee, Readonly, Regexp::Common, Sys::MemInfo, Unicode::String, Term::ReadKey, Digest::HMAC_SHA1, JSON::WebToken, Crypt::OpenSSL::RSA, Authen::NTLM, CGI, HTML::Parser, LWP and URI, plus their package dependencies |
+| socat | Private connections to approved IMAP endpoints |
+| Bubblewrap + Linux unprivileged user namespaces | Isolated transfer execution; setup fails rather than disabling isolation |
+| CA certificates and OpenSSL | Certificate-verified TLS connections |
+| Standard Linux utilities | Bash, setsid/flock, timeout, checksum and file tools |
+
+Git is needed for cloning. Apache, Nginx, PHP-FPM, cron and custom systemd units
+are not needed by the development launcher. For machines where installing native
+dependencies is inconvenient, the [optional Docker distribution](docs/native-development.md#docker-distribution)
+packages the runtime dependencies in images.
+
+## Configure your own installation
+
+Setup installs and starts the runtime; it cannot supply your account credentials.
+
+- **Operator console:** current operator authentication uses the verified
+  `Tailscale-User-Login` header from Tailscale Serve. Configure
+  `MIGRATOR_OPERATOR_LOGIN` in `.env`, expose the loopback listener through your
+  own Tailscale Serve instance, and set `APP_URL` to its HTTPS origin and
+  `SESSION_SECURE_COOKIE=true`. Then visit `/operator`. Until configured,
+  `/operator` returns 403; setup does not bypass authentication. Tailscale needs
+  your own account and is configured separately. See [deployment/access guidance](docs/deployment.md).
+- **Google:** configure your own OAuth client ID/secret and matching callback URL
+  before connecting Google accounts. Password-based IMAP sources do not require
+  Google credentials.
+- **Notifications:** SMTP settings and alert recipients are optional and are
+  configured through the operator console.
+
+The fresh database lives at `database/database.sqlite`, and `.env` records its
+absolute path. Keep `.env`, the matching application key and database together
+when moving or recovering an installation. They are excluded from Git. Setup
+never changes an existing installation's database path.
+
+Use `php artisan migrator:invite` to create a test invitation. Invitation URLs
+grant access for seven days; share them only with their intended recipient and
+keep them out of logs/tickets. Real transfers require consent, configured
+endpoints and explicit operator approval. Use
+`php artisan migrator:revoke <request-id>` to revoke an invitation.
 
 ## Live source editing
 
-The native PHP-FPM service reads source directly and disables opcode caching.
+The development command reads source directly and disables opcode caching.
 Edit PHP, Blade, CSS or JavaScript and refresh. Laravel's queue listener loads
 fresh application code for each job. Avoid caching configuration, routes or views
 in development. Run `composer install` after dependency changes and
 `php artisan migrate` after schema changes. No Docker rebuild is needed.
+
+## Runtime controls
+
+```sh
+composer dev                            # foreground; Ctrl+C stops gracefully
+composer dev -- --background            # detached
+php artisan migrator:dev status
+php artisan migrator:dev stop
+php artisan migrator:dev restart --background
+```
+
+Laravel handles scheduling and queue execution. Stopping waits for an active
+migration to finish. No host service installation is needed. Native workers need
+Linux, PHP, Python, socat, Bubblewrap and imapsync; the optional Compose package
+includes runtime dependencies in its images. See
+[native development and Docker distribution](docs/native-development.md).
 
 ## Tests
 
 ```sh
 composer test
 python3 -m unittest discover -s tests -p 'test_*.py'
+python3 tests/setup_smoke.py
 ```
+
+The setup smoke test uses a disposable checkout/database and skips OS package
+installation. It checks fresh startup, repeat runs, preservation of existing
+configuration/data, and refusal of unsafe database/key replacement.
 
 See [Deployment and SuiteDash](docs/deployment.md) and the [isolated worker integration plan](docs/worker.md).
 

@@ -111,7 +111,7 @@ def main():
     run = pathlib.Path(run_name)
     if not re.fullmatch(r'[a-f0-9-]{36}', request_id) or not re.fullmatch(r'[a-f0-9-]{36}', attempt_id):
         return 2
-    if run.parent != pathlib.Path('/run/arcane-imap-secrets') or not re.fullmatch(r'relay\.[a-zA-Z0-9]{8}', run.name):
+    if run.parent != pathlib.Path(os.environ.get('ARCANE_WORKER_ROOT', str(pathlib.Path(__file__).resolve().parents[1] / 'storage/framework/worker'))).resolve() or not re.fullmatch(r'relay\.[a-zA-Z0-9]{8}', run.name):
         return 2
     if name != 'arcane-imap-test-' + run.name.split('.')[-1] or phase not in ('login', 'preview', 'copy', 'rerun') or not command:
         return 2
@@ -144,6 +144,9 @@ def main():
         timeout = min(180, remaining) if phase == 'login' else remaining
 
         def maintain():
+            heartbeat = pathlib.Path(os.environ.get('LARAVEL_STORAGE_PATH', str(root / 'storage'))) / 'framework/runtime/queue.heartbeat'
+            heartbeat.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            heartbeat.touch()
             if artisan('heartbeat', '--phase=' + phase).returncode != 0:
                 raise PhaseFailure('interrupted')
             if limits['renewable']:

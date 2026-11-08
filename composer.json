@@ -17,6 +17,7 @@
         "psr-4": {"Tests\\": "tests/"}
     },
     "scripts": {
+        "dev": ["Composer\\Config::disableProcessTimeout", "@php artisan migrator:dev"],
         "test": "phpunit"
     },
     "config": {

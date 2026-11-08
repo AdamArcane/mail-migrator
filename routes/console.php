@@ -466,3 +466,28 @@ Artisan::command('migrator:dispatch', function (): void {
 Artisan::command('migrator:queue-health', function (): int {
     return DB::table('failed_jobs')->where('queue', 'migrations')->exists() ? 1 : 0;
 })->purpose('Report unreviewed migration queue failures without exposing job payloads');
+
+Artisan::command('migrator:runtime-health', function (): void {
+    $this->line(json_encode(\App\Support\RuntimeHealth::report(), JSON_THROW_ON_ERROR));
+});
+
+Artisan::command('migrator:check-notifications', function (EmailAlerts $alerts): void {
+    $alerts->scan(\App\Support\RuntimeHealth::report());
+    $alerts->deliver();
+})->purpose('Check scheduled migration alerts using Laravel runtime health');
+
+\Illuminate\Support\Facades\Queue::looping(fn () => \App\Support\RuntimeHealth::heartbeat('queue'));
+// queue:listen uses --once, which has no Looping event. Jobs also publish a beat.
+\Illuminate\Support\Facades\Queue::before(fn () => \App\Support\RuntimeHealth::heartbeat('queue'));
+
+\Illuminate\Support\Facades\Schedule::call(function (): void {
+    \App\Support\RuntimeHealth::heartbeat('scheduler');
+    Artisan::call('migrator:dispatch');
+})->name('migration-dispatch')->everyFifteenSeconds()->withoutOverlapping(1);
+
+\Illuminate\Support\Facades\Schedule::command('migrator:check-notifications')
+    ->everyMinute()->withoutOverlapping(5);
+
+Artisan::command('migrator:dev {action=start} {--host=127.0.0.1} {--port=8080} {--background}', function (): int {
+    return (new \App\Support\DevelopmentRuntime)->command($this);
+})->purpose('Start, stop or inspect the web app, Laravel queue and scheduler');

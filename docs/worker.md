@@ -1,9 +1,9 @@
 # Isolated IMAP worker integration plan
 
 The current development runtime uses Laravel queue dispatch and native
-systemd/Bubblewrap isolation, with Docker optional. See
+unprivileged Bubblewrap process isolation, with Docker optional. See
 [native development](native-development.md) for the implemented architecture,
-services and validation commands. The container-focused plan below describes the
+startup and validation commands. The container-focused plan below describes the
 original backend and its isolation requirements.
 
 ## First test

@@ -42,7 +42,13 @@
                 <a class="request-name" href="{{ route('operator.setup', ['id' => $job->id], false) }}">{{ $job->name ?: 'Unnamed migration' }}</a>
                 @if ($job->google_authorized_email)<span class="field-hint">{{ $job->google_authorized_email }}</span>@endif
             </td>
-            <td role="cell"><span class="status-pill status-pill--{{ $tone }}">{{ $label }}</span></td>
+            <td role="cell">
+                         @if ($enabled && $active && $job->status === 'awaiting_start' && $fresh)
+                    <a class="button" href="{{ route('operator.setup', ['id' => $job->id], false) }}">Set up migration</a>
+                @else
+                    <span class="status-pill status-pill--{{ $tone }}">{{ $label }}</span>
+                @endif
+            </td>
             <td role="cell">
                 @if ($job->test_rerun_copied !== null)
                     <div>{{ number_format($job->test_messages_copied) }} copied · {{ number_format($job->test_messages_skipped) }} skipped</div>
@@ -65,9 +71,9 @@
                     <a class="button button-secondary button-icon" href="{{ route('operator.links', ['id' => $job->id], false) }}" aria-label="View links" title="View links">@include('icons.link')</a>
                 @endif
                 @if ($enabled && $active && $job->status === 'awaiting_start' && $fresh)
-                    <a class="button" href="{{ route('operator.setup', ['id' => $job->id], false) }}">Set up migration</a>
+                    {{-- <a class="button" href="{{ route('operator.setup', ['id' => $job->id], false) }}">Set up migration</a> --}}
                 @else
-                    <a class="button button-secondary" href="{{ route('operator.setup', ['id' => $job->id], false) }}">View details</a>
+                    {{-- <a class="button button-secondary" href="{{ route('operator.setup', ['id' => $job->id], false) }}">View details</a> --}}
                 @endif
                 @if ($enabled && $active && ! $fresh && in_array($job->status, ['test_failed', 'cancelled'], true))
                     <form method="post" action="{{ route('operator.reauthorize', ['id' => $job->id], false) }}">

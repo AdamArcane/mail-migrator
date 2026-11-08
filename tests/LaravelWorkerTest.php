@@ -11,6 +11,24 @@ final class LaravelWorkerTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_runtime_health_uses_laravel_heartbeats_instead_of_host_services(): void
+    {
+        $original = $this->app->storagePath();
+        $temporary = sys_get_temp_dir().'/arcane-health-'.bin2hex(random_bytes(8));
+        $this->app->useStoragePath($temporary);
+        try {
+            $this->assertTrue(\App\Support\RuntimeHealth::report()['dispatcher_disabled']);
+            \App\Support\RuntimeHealth::heartbeat('scheduler');
+            \App\Support\RuntimeHealth::heartbeat('queue');
+            $this->assertSame(['dispatcher_failed' => false, 'dispatcher_disabled' => false], \App\Support\RuntimeHealth::report());
+            touch($temporary.'/framework/runtime/queue.heartbeat', time() - 181);
+            $this->assertTrue(\App\Support\RuntimeHealth::report()['dispatcher_disabled']);
+        } finally {
+            $this->app->useStoragePath($original);
+            \Illuminate\Support\Facades\File::deleteDirectory($temporary);
+        }
+    }
+
     public function test_queue_failures_are_reported_without_exposing_payloads(): void
     {
         $this->artisan('migrator:queue-health')->assertExitCode(0);

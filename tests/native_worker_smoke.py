@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit host integration check. Uses local fixtures only; requires sudo/systemd."""
+"""Explicit host integration check. Uses local fixtures only; requires native worker dependencies."""
 import importlib.util
 import argparse
 import fcntl
@@ -19,16 +19,20 @@ spec.loader.exec_module(runtime)
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--runtime', choices=('native', 'docker'), default='native')
+    parser.add_argument('--runtime', choices=('native', 'sidecar'), default='native')
     selected = parser.parse_args().runtime
     os.environ['ARCANE_WORKER_RUNTIME'] = selected
-    lock = open('/run/arcane-imap-secrets/worker.lock', 'a')
+    root = runtime.secret_root()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root.chmod(0o700)
+    lock = (root / 'worker.lock').open('a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     run = pathlib.Path(subprocess.check_output(
-        ['mktemp', '-d', '/run/arcane-imap-secrets/relay.XXXXXXXX'], text=True).strip())
+        ['mktemp', '-d', str(root / 'relay.XXXXXXXX')], text=True).strip())
     run.chmod(0o700)
     name = 'arcane-imap-test-' + run.name.split('.')[-1]
     done = threading.Event()
+    stall = threading.Event()
     servers, threads, logins = [], [], []
     try:
         credentials = run / 'source-credentials'
@@ -68,6 +72,8 @@ def main():
                                 stream.write(b'* CAPABILITY IMAP4rev1\r\n')
                             elif command == b'LOGIN':
                                 logins.append(index)
+                                while stall.is_set() and not done.wait(.05):
+                                    pass
                             elif command == b'LOGOUT':
                                 stream.write(b'* BYE fixture complete\r\n' + tag + b' OK logout\r\n')
                                 break
@@ -95,13 +101,31 @@ def main():
                           'SSL_ca_file=/source-credentials/ca.pem'):
                 arguments += [f'--sslargs{side}', value]
         runtime.validate_run(name, run, destination, hosts)
-        builder = runtime.native_command if selected == 'native' else runtime.docker_command
-        command = builder(name, run, destination, hosts, arguments)
+        command = ['python3', str(ROOT / 'worker/runtime.py'), 'run', name, str(run), str(destination), *hosts, *arguments]
         response = subprocess.run(command, capture_output=True, text=True, timeout=30)
         if response.returncode != 0 or sorted(logins) != [0, 1]:
             raise AssertionError('Sandboxed IMAP login fixture failed: ' + response.stdout[-600:] + response.stderr[-600:])
         print(selected.capitalize() + ' sandbox: certificate-verified IMAP login through both private relays passed.')
-        if selected == 'docker':
+        if selected == 'sidecar':
+            stall.set()
+            response = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                import time
+                deadline = time.monotonic() + 15
+                while len(logins) <= 2 and time.monotonic() < deadline:
+                    assert response.poll() is None, 'Transfer stopped before the cancellation fixture.'
+                    time.sleep(.05)
+                assert len(logins) > 2, 'Transfer did not reach the cancellation fixture.'
+                assert runtime.stop(name), 'Sidecar did not confirm process cleanup.'
+                assert response.wait(timeout=15) != 0
+                assert runtime.stop(name)
+                print('Sidecar sandbox: cancellation waits for confirmed transfer cleanup.')
+            finally:
+                stall.clear()
+                runtime.stop(name)
+                if response.poll() is None:
+                    response.kill()
+                    response.wait()
             return
 
         # Verify the worker cannot see app secrets or reach host network routes.
@@ -126,27 +150,30 @@ print('Native sandbox: unprivileged, filesystem isolation and network isolation 
         assert response.returncode == 0, response.stderr
         print(response.stdout.strip())
 
-        # Verify stopping a worker kills its entire cgroup, not just the launcher.
-        response = subprocess.Popen(command[:index] + ['/bin/sh', '-c', 'sleep 60 & wait'],
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Stop the supervised process tree using only unprivileged process control.
+        program = 'sleep 60 & wait'
+        sleeper = command[:index] + ['/bin/sh', '-c', program]
+        import time
+        response = subprocess.Popen(['python3', '-c',
+            'import importlib.util,pathlib,sys; p=pathlib.Path(sys.argv[1]); spec=importlib.util.spec_from_file_location("rt",p); rt=importlib.util.module_from_spec(spec); spec.loader.exec_module(rt); sys.exit(rt.run_local(sys.argv[2],pathlib.Path(sys.argv[3]),sys.argv[4:]))',
+            str(ROOT / 'worker/runtime.py'), name, str(run), *sleeper],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            import time
             for _ in range(50):
-                state = subprocess.run(['systemctl', 'is-active', name + '.service'], capture_output=True)
-                if state.returncode == 0:
+                if (run / 'process.json').exists():
                     break
                 if response.poll() is not None:
                     raise AssertionError('Worker exited before cancellation test.')
                 time.sleep(.1)
             assert runtime.stop(name)
             response.wait(timeout=10)
-            assert runtime.stop(name), 'Stopping an already removed unit must be idempotent.'
+            assert runtime.stop(name)
         finally:
             runtime.stop(name)
             if response.poll() is None:
                 response.kill()
                 response.wait()
-        print('Native sandbox: worker and descendant cancellation passed.')
+        print('Native sandbox: process-tree cancellation without sudo or systemd passed.')
     finally:
         runtime.stop(name)
         done.set()

@@ -5,7 +5,9 @@ vendor
 database/*.sqlite*
 storage/*
 bootstrap/cache/*
-worker
+worker/mailboxes.local
 .deployed-commit
 
 **/__pycache__
+.phpunit.result.cache
+worker-config

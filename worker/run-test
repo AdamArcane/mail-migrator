@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source worker/environment
 if [[ ($# < 1 || $# > 3) || ! "$1" =~ ^[0-9a-f-]{36}$ ]]; then
     echo "Usage: bash worker/run-test REQUEST_ID [GOOGLE_DIR DESTINATION_DIR | DESTINATION_DIR]" >&2
     exit 2
@@ -15,14 +16,18 @@ if [[ $# == 3 ]]; then
     s=$2
     d=$3
 fi
-secret_root=/run/arcane-imap-secrets
+secret_root=$ARCANE_WORKER_ROOT
 
 uid=$(id -u)
 gid=$(id -g)
 
-[[ "$(stat -c '%u:%a' worker/mailboxes.local)" == "$uid:600" ]]
-mapfile -t mailboxes < worker/mailboxes.local
-[[ "${#mailboxes[@]}" == 3 ]]
+mailboxes=('' '' '')
+mailbox_config=${ARCANE_MAILBOX_CONFIG:-worker/mailboxes.local}
+if [[ -f "$mailbox_config" ]]; then
+    [[ "$(stat -c '%u:%a' "$mailbox_config")" == "$uid:600" ]]
+    mapfile -t mailboxes < "$mailbox_config"
+    [[ "${#mailboxes[@]}" == 3 ]]
+fi
 source_user=${mailboxes[0]}
 source_provider=google
 source_host=imap.gmail.com
@@ -73,11 +78,11 @@ private_dir() {
     [[ -d "$1" && ! -L "$1" && "$(stat -c '%u:%a' "$1")" == "$uid:700" ]]
 }
 if [[ -n "$d" ]]; then
-    [[ "$d" =~ ^$secret_root/arcane-imap-$uid\.[[:alnum:]]{8}$ ]]
+    [[ "$d" =~ ^"$secret_root"/arcane-imap-"$uid"\.[[:alnum:]]{8}$ ]]
     private_dir "$d"
     private_file "$d/destination"
 elif [[ "$managed" == false ]]; then
-    saved_dir="$HOME/.config/arcane-imap-worker"
+    saved_dir=${ARCANE_DESTINATION_DIR:-"$HOME/.config/arcane-imap-worker"}
     if [[ "$dest_host" == "${mailboxes[1]}" && "$dest_user" == "${mailboxes[2]}" ]]; then
         saved="$saved_dir/destination"
     else
@@ -87,14 +92,14 @@ elif [[ "$managed" == false ]]; then
     private_file "$saved" || { echo 'No private saved password for this test destination.' >&2; exit 1; }
 fi
 if [[ -n "$s" ]]; then
-    [[ "$s" =~ ^$secret_root/arcane-google-$uid\.[[:alnum:]]{8}$ ]]
+    [[ "$s" =~ ^"$secret_root"/arcane-google-"$uid"\.[[:alnum:]]{8}$ ]]
     private_dir "$s"
     private_file "$s/source.oauth-token"
     private_file "$s/source.expires-at"
     read -r expires < "$s/source.expires-at"
     [[ "$expires" =~ ^[0-9]+$ && "$expires" -gt $(($(date +%s) + 300)) ]]
 fi
-run=$(mktemp -d /run/arcane-imap-secrets/relay.XXXXXXXX)
+run=$(mktemp -d "$secret_root/relay.XXXXXXXX")
 name="arcane-imap-test-${run##*.}"
 pids=()
 claimed=false

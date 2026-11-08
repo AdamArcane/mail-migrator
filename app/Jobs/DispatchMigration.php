@@ -18,9 +18,14 @@ final class DispatchMigration implements ShouldQueue, ShouldBeUnique
 
     public function handle(): void
     {
+        \App\Support\RuntimeHealth::heartbeat('queue');
         // The runner owns the exclusive host lock, approval checks, leases,
         // token renewal and cancellation. Never serialize credentials in jobs.
         $process = new Process(['bash', base_path('worker/dispatch-test')], base_path());
+        $process->setEnv([
+            'ARCANE_WORKER_ROOT' => config('migrator.worker_root'),
+            'ARCANE_WORKER_RUNTIME' => config('migrator.worker_runtime'),
+        ]);
         $process->setTimeout(25230);
         $process->disableOutput();
         if ($process->run() !== 0) {

@@ -95,7 +95,7 @@ def main():
     args = parser.parse_args()
     client_path = args.client_json.absolute()
     directory = client_path.parent
-    if directory.parent != Path("/run/arcane-imap-secrets") or not directory.name.startswith(f"arcane-google-{os.getuid()}."):
+    if directory.parent != Path(os.environ.get("ARCANE_WORKER_ROOT", str(Path(__file__).resolve().parents[1] / "storage/framework/worker"))).resolve() or not directory.name.startswith(f"arcane-google-{os.getuid()}."):
         raise ValueError("Use the private temporary upload directory from the SSH command.")
     private_path(directory, 0o700, stat.S_ISDIR)
     private_path(client_path, 0o600, stat.S_ISREG)

@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-case "${ARCANE_RUNTIME:-native}" in
-    native) exec php artisan "$@" ;;
-    docker) exec sudo -n docker compose exec -T -u www-data app php artisan "$@" ;;
-    *) echo 'ARCANE_RUNTIME must be native or docker.' >&2; exit 2 ;;
-esac
+exec php artisan "$@"

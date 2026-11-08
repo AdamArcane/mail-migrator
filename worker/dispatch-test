@@ -2,7 +2,8 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-exec 8>/run/arcane-imap-secrets/worker.lock
+source worker/environment
+exec 8>"$ARCANE_WORKER_ROOT/worker.lock"
 flock -n 8 || exit 0
 # The runner holds this same lock for its lifetime. Any isolated worker left
 # while we own the lock survived a killed runner and must stop before dispatch.
@@ -10,7 +11,7 @@ python3 worker/runtime.py cleanup-orphans
 # SIGKILL bypasses the runner's EXIT trap. Once its lock is free and its
 # workers are stopped, remove only its private, operator-owned run dirs.
 runner_uid=$(id -u)
-for abandoned in /run/arcane-imap-secrets/relay.*; do
+for abandoned in "$ARCANE_WORKER_ROOT"/relay.*; do
     [[ "${abandoned##*/}" =~ ^relay\.[[:alnum:]]{8}$ ]] || continue
     [[ -d "$abandoned" && ! -L "$abandoned" ]] || continue
     [[ "$(stat -c '%u:%a' "$abandoned")" == "$runner_uid:700" ]] || continue

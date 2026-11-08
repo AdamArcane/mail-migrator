@@ -1,96 +1,93 @@
-# Native development and optional Docker execution
+# Laravel-managed development and Docker distribution
 
-## Current environment
+## Fresh installation
 
-The active source is `/home/deploy/arcane-mail-migrator` on `ats-mm`.
-Nginx listens only on `127.0.0.1:8080`; the existing Tailscale Serve configuration
-continues to provide HTTPS and verified operator identity. PHP-FPM runs as the
-checkout owner and reads source directly, with opcode caching disabled.
+After cloning, run `bash setup.sh` as a non-root user. It installs supported
+Debian/Ubuntu or Arch dependencies, validates the bundled imapsync and native
+sandbox, installs locked Composer packages and starts the app in the background.
+See the [README](../README.md) for supported systems, the full dependency list,
+options and operator/provider configuration. Existing configuration and data are
+preserved; setup leaves a running instance alone and does not apply unreviewed
+migrations to a populated database.
 
-The existing `.env`, `APP_KEY`, OAuth configuration, SMTP settings, saved worker
-credentials and transfer limits were preserved. The active SQLite database is
-`/var/lib/migrator/database.sqlite`, owned by the checkout owner with mode `0600`
-inside a private directory. It was copied consistently using SQLite's backup API
-from the old Docker volume, and all original application tables were verified.
-An additive migration created Laravel's `jobs` and `failed_jobs` tables.
+## Start, stop and restart
 
-The old Docker app is stopped. Its original volume remains intact as a cutover
-snapshot; it is **not** the active database and does not receive new changes.
-Do not start both web runtimes or restore that old database over current data.
-Infrastructure snapshots must now include the native database and matching key.
-
-## Everyday commands
-
-Run these on the server, from the source directory:
+Run these from the source directory on the machine executing the app:
 
 ```sh
-php artisan migrate:status
-php artisan queue:failed
-sudo systemctl status arcane-mail-web arcane-mail-php arcane-mail-queue
-sudo journalctl -u arcane-mail-web -u arcane-mail-php -u arcane-mail-queue -n 50
+composer dev
 ```
 
-Edit source and refresh the browser. `queue:listen` reloads Laravel for each
-queued job, so future jobs see source changes without a worker restart. A job
-already running continues with its loaded code. Do not restart workers during a
-mailbox copy just to pick up an edit. The web app reloads `.env` on each request;
-the queue listener loads a fresh environment for each job. Restart PHP only for
-PHP INI or FPM configuration changes, and Nginx for web-server configuration changes.
+This starts the development web server, Laravel queue listener and Laravel
+scheduler together. Edit source and refresh. Ctrl+C stops scheduling, waits for
+any active migration to finish, then stops the workers and web server.
 
-Use `composer install` for locked dependency changes and `php artisan migrate`
-for schema changes. For coordinated schema or worker updates, stop the dispatch
-and notification timers, allow active work to finish, then stop the queue
-listener, apply changes, validate, and resume the queue and timers. Do not clear
-the application cache while a unique dispatch job is queued or running.
-
-## Laravel workers
-
-`arcane-imap-test.timer` invokes `php artisan migrator:dispatch` about every
-15 seconds. That command queues a unique `App\Jobs\DispatchMigration` job on the
-database-backed `migrations` queue. Only one dispatch job may be queued or running.
-The payload contains no mailbox credentials. `arcane-mail-queue.service` runs
-Laravel's queue listener. The host runner remains responsible for the exclusive
-lock, approved mailbox/folder scope, preflight checks, leases, progress, token
-renewal and verified cancellation cleanup.
-
-Each dispatch job has one attempt. Failures remain visible in Laravel's failed
-jobs and the existing migration attempt history. A failed queue job is a dispatch
-failure, not permission to retry an uncertain mailbox copy. Review the migration
-state and use the operator's existing recovery flow. Queue reservation expiry
-(26000 seconds) exceeds both the bounded runner and job timeout; it must not be
-shortened below them.
-
-Operational notification checks also report stopped queue listeners and failed
-jobs on the `migrations` queue. After investigating a dispatch failure, use
-`php artisan queue:forget <uuid>` to acknowledge that queue record; do not blindly
-retry it. Existing per-migration attempt history is retained separately.
-
-Native imapsync runs in a transient systemd unit under the checkout owner's UID,
-inside Bubblewrap with private PID and network namespaces, a read-only system
-filesystem, no capabilities, no access to the checkout or database, and CPU,
-memory and process limits. Only its staged credential files and two Unix relay
-sockets are exposed. Certificate checks and the host's public-address validation
-remain enabled. Cancellation stops the entire unit/cgroup before acknowledging
-cleanup; dispatch also cleans up orphaned units after a killed runner.
-
-The service identity needs permission to run the scripts' `sudo -n systemd-run`
-and `sudo -n systemctl stop` operations. The installer does not grant sudo rights.
-Use an operator-controlled host identity; web workers should not be deployed as
-this development identity on a future public installation without a separate
-privileged execution boundary.
-
-## Installing on another Linux host
-
-The native worker backend requires systemd, Bubblewrap, Python 3, socat and
-imapsync **2.326** with its Perl dependencies. The web app needs PHP 8.4+ with
-SQLite/PDO SQLite, curl, mbstring, XML/DOM, fileinfo, OpenSSL and sodium; queue
-workers also need CLI pcntl and posix. Install Composer, Nginx and PHP-FPM.
-On this Ubuntu host PHP 8.5 is used; the locked dependencies are unchanged.
-
-For Debian/Ubuntu, the dependency packages are:
+For a detached session that survives closing SSH:
 
 ```sh
-sudo apt-get install php-cli php-fpm php-sqlite3 php-curl php-mbstring php-xml composer nginx bubblewrap socat \
+composer dev -- --background
+php artisan migrator:dev status
+php artisan migrator:dev stop
+php artisan migrator:dev restart --background
+```
+
+Stop is a graceful request; use `status` to see when it has finished. Restart
+waits for the previous runtime and active migration before starting again.
+A second start is rejected. Use `--host=127.0.0.1 --port=8080` to select the
+listener; the default is loopback port 8080. The existing Tailscale Serve setup
+continues to provide this host's HTTPS URL and verified operator identity.
+
+No systemd units, cron entries, sudo rights or Docker daemon are needed by the
+native runtime. The previous host services and timers are disabled. Do not enable
+them alongside the launcher. Native development starts manually after a reboot;
+a deployment may optionally add its preferred process supervisor. Docker's
+restart policies provide supervision for the packaged distribution.
+
+## Laravel scheduling and execution
+
+Schedules are defined in `routes/console.php`. Laravel enqueues one unique
+`DispatchMigration` job every 15 seconds and checks notifications each minute.
+`schedule:work` begins its first schedule at the next minute boundary. The queue
+uses the existing SQLite database and has only one dispatch job queued or running.
+No mailbox credentials are serialized in queue payloads.
+
+The development command uses `queue:listen` so application code reloads for each
+job; an active transfer continues with its loaded code. The existing runner
+retains approval, immutable scope, preflight, attempt fencing, leases, progress,
+Google token renewal and verified cancellation cleanup. Dispatch and notifications
+are controlled by Laravel instead of host timers. Health checks use scheduler
+and worker heartbeats and failed queue records, without inspecting host services.
+
+Useful commands:
+
+```sh
+php artisan schedule:list
+php artisan migrator:runtime-health
+php artisan queue:failed
+```
+
+After investigating a failed dispatch, `php artisan queue:forget <uuid>` removes
+its queue record. Review the mailbox attempt and use the operator's recovery flow
+instead of blindly retrying a copy. Queue jobs have one attempt and bounded
+execution. Reservation expiry remains longer than the job timeout.
+
+The launcher records process identity and owns a single-instance lock under
+`storage/framework/runtime`. Logs are `storage/logs/dev.log` for detached launcher
+messages and `storage/logs/dev-workers.log` for queue/scheduler output. Web request
+URLs are not logged by the launcher, protecting bearer invitation and OAuth URLs.
+
+## Native runtime dependencies
+
+Laravel still needs PHP and supporting executables. Native transfers currently
+require Linux with user namespaces, PHP 8.4+ CLI, Composer, Python 3, socat,
+Bubblewrap and imapsync 2.326 with its Perl dependencies. PHP needs pcntl, posix,
+SQLite/PDO SQLite, curl, mbstring, XML/DOM, fileinfo, OpenSSL and sodium. Nginx and
+PHP-FPM are not required for development.
+
+On Debian/Ubuntu, PHP and the transfer dependencies can be installed with:
+
+```sh
+sudo apt-get install php-cli php-sqlite3 php-curl php-mbstring php-xml composer python3 socat bubblewrap \
   libauthen-ntlm-perl libcgi-pm-perl libcrypt-openssl-rsa-perl libdata-uniqid-perl \
   libfile-copy-recursive-perl libfile-tail-perl libio-socket-inet6-perl libio-socket-ssl-perl \
   libio-tee-perl libhtml-parser-perl libjson-webtoken-perl libmail-imapclient-perl \
@@ -99,41 +96,85 @@ sudo apt-get install php-cli php-fpm php-sqlite3 php-curl php-mbstring php-xml c
   liburi-perl libwww-perl libencode-imaputf7-perl libdist-checkconflicts-perl libfile-slurper-perl
 ```
 
-Install the matching imapsync executable from a trusted upstream distribution.
-Do not silently substitute an older version. During this environment's cutover,
-the existing 2.326 executable was extracted from the already-installed worker
-image, with SHA-256
+The reviewed imapsync 2.326 Perl source is bundled in
+`third_party/imapsync` and mounted read-only into the native sandbox. Setup
+verifies its SHA-256
 `d81180a612f69678d0fed5286ac4459559380df5fa5b5a8976e262a9066cb69d`.
-No Docker calls are required afterward. Consult the
-[upstream installation instructions](https://imapsync.lamiral.info/INSTALL.d/INSTALL.Ubuntu.txt)
-for additional platform-specific dependencies.
+See the [upstream installation guidance](https://imapsync.lamiral.info/INSTALL.d/INSTALL.Ubuntu.txt)
+for platform-specific prerequisites. Choose Docker distribution when you want
+these dependencies supplied in images rather than installed individually.
 
-Prepare a **new** checkout using the README. Preserve an existing `.env`, key,
-database and worker configuration when migrating. Once dependencies and state
-are ready, run as the checkout owner:
+The native executor starts Bubblewrap directly as the current user. It exposes
+only the staged credentials and two Unix relay sockets, with private network and
+PID namespaces, a read-only system filesystem and no app directory/database.
+It drops capabilities and applies memory, CPU-time and wall-clock limits.
+Cancellation checks PID start identity to prevent signaling a reused PID, stops
+the worker process tree, and confirms cleanup before acknowledging cancellation.
+It does not call systemd, sudo or Docker. A host that blocks unprivileged user
+namespaces needs a suitable namespace policy or the packaged Docker method;
+isolation is never silently disabled.
+
+## Data and configuration
+
+On `ats-mm`, `.env`, the application key, OAuth and SMTP configuration, saved
+credentials, and `/var/lib/migrator/database.sqlite` are preserved. No schema
+change is needed for the move from host services to the Laravel launcher.
+The earlier stopped Docker app/volume remains an old cutover snapshot, not a live
+replica. Do not run it alongside native execution or restore it over newer data.
+
+Private per-attempt files now live under `storage/framework/worker` by default,
+created automatically with owner-only permissions. `ARCANE_WORKER_ROOT` can select
+another private location. Existing `worker/mailboxes.local` and
+`~/.config/arcane-imap-worker` remain supported. Optional `ARCANE_MAILBOX_CONFIG`
+and `ARCANE_DESTINATION_DIR` select equivalent locations when packaging.
+
+For a fresh native checkout, follow the README to install dependencies, create a
+new `.env` and database, generate a new key once and run migrations. For an
+existing checkout, preserve its `.env`, key and database and run `composer dev`.
+Do not cache configuration, routes or views during development. Pause the runtime
+and wait for active transfers before coordinated schema or worker updates.
+
+## Docker distribution
+
+Docker Compose runs the same application with four services:
+
+- `app`: the web server and Laravel application.
+- `queue`: Laravel's queue worker and the approved endpoint relays.
+- `scheduler`: Laravel's scheduler.
+- `transfer`: imapsync in a separate network-disabled container.
+
+The transfer container has no app keys, environment file, database, public port,
+Docker socket or privileged host access. It receives a bounded transfer request
+and staged credentials through a private shared runtime volume, and connects
+only through the queue's approved Unix relays. It has read-only system files and
+CPU, memory and process limits. A stale client heartbeat stops the transfer;
+container restarts never replay a previously claimed request. Progress streams
+back to Laravel, and cancellation waits for confirmed process cleanup.
+
+On a **new installation**, configure a private `.env` with `DB_DATABASE` set to
+`/var/lib/migrator/database.sqlite`, an appropriate `APP_URL`, operator/provider
+configuration and a unique `APP_KEY`, then:
 
 ```sh
-composer install
-bash ops/install-native
-php artisan migrate --force
-sudo systemctl enable --now arcane-mail-php arcane-mail-web arcane-mail-queue
-sudo systemctl enable --now arcane-imap-test.timer arcane-mail-notifications.timer
+docker compose build
+docker compose run --rm --no-deps app php artisan migrate --force
+docker compose up -d
 ```
 
-`ops/install-native` renders service paths and the runtime user for this checkout;
-it does not replace `.env`, generate keys, import data, or start services. Review
-existing host web services before starting it; do not run a package's default web
-site in addition to the loopback-only service. This setup assumes a dedicated dev
-host and trusted Tailscale ingress. Fresh native hosts must configure Tailscale
-Serve and operator access as described in the deployment guide.
+After initial setup, `docker compose up -d` starts everything. The destination
+host needs Docker/Compose, the source/configuration, and persistent volumes; it
+needs no host PHP, Python, Perl, cron, systemd worker units or Docker socket mount.
+The `migrator-data` and `migrator-storage` volumes persist the database, sessions
+and shared Laravel locks. `worker-config` is optional storage for legacy mailbox
+configuration and saved destination files; populate it only if that workflow is
+used. Normally an explicitly approved request supplies its scoped credentials.
 
-For an existing Docker installation, pause timers and wait for active copies to
-finish before stopping the app. Use SQLite's backup API against its configured
-volume database to create the native database, with matching ownership and private
-permissions. Preserve sessions from the stopped container if needed. Keep `.env`
-and the key unchanged. Verify table contents before and after the additive queue
-migration, then start the native services and check health with the configured
-Host. Keep the original stopped container/volume until recovery is no longer needed.
+To stop the packaged app, stop `scheduler` first, allow current transfers to
+finish, then use `docker compose stop`. Do not use volume-removal flags on a real
+installation. Native-to-Docker migration requires an explicit consistent copy
+of the active database, matching key and any needed sessions/configuration while
+all writers are stopped. Starting Docker on this current native host is not a
+source preview workflow and would conflict with the active web listener.
 
 ## Validation
 
@@ -141,51 +182,23 @@ Host. Keep the original stopped container/volume until recovery is no longer nee
 composer test
 python3 -m unittest discover -s tests -p 'test_*.py'
 python3 tests/native_worker_smoke.py
+python3 tests/development_runtime_smoke.py
+python3 tests/setup_smoke.py
 ```
 
-The explicit native smoke check requires the host's worker runtime directory
-and passwordless sudo for transient units. It takes the worker lock and connects
-only to temporary local IMAP fixtures. It verifies certificate-checked logins
-through both Unix relays, filesystem and network isolation, and cancellation of
-the full process tree. It does not connect to real mailboxes or send email.
-To exercise the optional Docker worker against the same local TLS login fixtures,
-run `python3 tests/native_worker_smoke.py --runtime docker` with its image installed.
+The native worker smoke check uses temporary local TLS IMAP fixtures, verifies
+filesystem/network isolation and process-tree cancellation, and needs no sudo.
+The development smoke check uses a disposable database/storage tree and checks
+start, duplicate protection, Laravel scheduling/queue processing, and shutdown.
+Neither connects to real mailboxes or sends test email.
 
-## Optional Docker packaging
+After `docker compose build`, `python3 tests/distribution_runtime_smoke.py` checks
+the complete packaged stack using fixture configuration, a free port and temporary
+project volumes. It requires Docker access and removes only its own fixture
+resources. It also tests sidecar TLS and confirmed cancellation.
 
-`Dockerfile`, `compose.yaml` and `worker/Dockerfile` remain supported. For a
-**separate installation**, build the web image without the development override:
-
-```sh
-sudo docker compose -f compose.yaml build app
-sudo docker compose -f compose.yaml up -d app
-sudo docker compose -f compose.yaml exec -u www-data app php artisan migrate --force
-sudo docker build -f worker/Dockerfile -t arcane-imap-worker:2.326 .
-```
-
-Do not execute these on the current native host to preview edits. Docker uses its
-own volume, and switching an existing installation requires a deliberate,
-consistent state transfer with all writers stopped. Never use `down -v` to switch.
-Using Compose without `-f compose.yaml` also loads the optional source mounts in
-`compose.override.yaml`.
-
-For native Laravel with Docker-isolated **imapsync only**, set
-`Environment=ARCANE_WORKER_RUNTIME=docker` in an override for
-`arcane-mail-queue.service`, build the worker image, and restart the listener only
-when no migration is active. Laravel and the web app still run natively.
-
-For the original fully Docker-packaged web app plus host dispatcher, install the
-dispatch and notification units/timers and the drop-ins in
-`worker/systemd/docker/`. Those set `ARCANE_RUNTIME=docker` so `bin/console`
-invokes Artisan inside the web container and the runner uses Docker isolation.
-The Docker dispatch timer runs the host runner directly; do not also enable the
-native Laravel queue service for that installation. Its host needs Python, socat,
-Docker and operator permission for noninteractive Docker commands. Adjust the
-unit user and source paths for that installation before enabling the timers.
-
-Docker test images remain available:
+In a disposable Compose installation, validate the packaged transfer path with:
 
 ```sh
-sudo docker build --target test -t arcane-mail-migrator-test .
-sudo docker run --rm arcane-mail-migrator-test composer test
+docker compose exec -u www-data queue python3 tests/native_worker_smoke.py --runtime sidecar
 ```

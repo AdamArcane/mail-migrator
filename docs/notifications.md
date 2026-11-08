@@ -30,12 +30,12 @@ change them.
   sanitized guidance and an operator detail link. Old failures from before
   notifications were enabled are not replayed. Invitation bearer links, access
   tokens, mailbox passwords, and raw worker output are never included.
-- Dispatcher problems: a failed migration dispatcher service or an inactive
-  dispatcher timer. Backup scheduling and backup alerts are outside this app.
+- Dispatcher problems: failed Laravel queue jobs or stale scheduler/worker
+  heartbeats. Backup scheduling and backup alerts are outside this app.
 
-`arcane-mail-notifications.timer` checks every minute. The host reports fixed
-health flags to the app; the web container receives no Docker socket or general
-host access. Migration execution never waits for email delivery. Persistent
+Laravel's scheduler checks every minute. Runtime heartbeats and queue records
+provide health flags without host service access or a Docker socket. Migration
+execution never waits for email delivery. Persistent
 notification records prevent repeated checks of the same migration or active
 incident from generating new alerts. If an operations problem resolves and
 later returns, it creates a new alert.
@@ -52,7 +52,7 @@ a duplicate on retry. SMTP server errors and transcripts are not persisted or
 displayed, because they can contain credentials.
 
 The same app and VM run the monitor and send email. A full VM outage, a stopped
-notification timer, or unavailable Docker/app prevents it from sending an
+Laravel scheduler, or unavailable application prevents it from sending an
 alert. Independent external uptime monitoring is still needed for those cases.
 An SMTP outage appears as failed deliveries on the admin page; it cannot be
 reported through that same broken email connection.
@@ -60,10 +60,14 @@ reported through that same broken email connection.
 ## Operations
 
 ```sh
-sudo systemctl start arcane-mail-notifications.service
-systemctl status arcane-mail-notifications.timer
-sudo journalctl -u arcane-mail-notifications.service
+php artisan migrator:dev status
+php artisan migrator:runtime-health
+php artisan queue:failed
 ```
+
+`composer dev` includes scheduling automatically. In Docker distribution, the
+`scheduler` service runs it. `php artisan migrator:check-notifications` performs
+an immediate scan and may send configured alerts; use it only when that is intended.
 
 The notification settings, encrypted SMTP password, incident state, and delivery
 records live in SQLite. The existing SMTP configuration is retained when backup

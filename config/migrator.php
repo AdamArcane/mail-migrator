@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'worker_root' => env('ARCANE_WORKER_ROOT', storage_path('framework/worker')),
+    'worker_runtime' => env('ARCANE_WORKER_RUNTIME', 'native'),
     'preflight_required' => env('MIGRATOR_PREFLIGHT_REQUIRED', true),
     'start_policy' => env('MIGRATOR_START_POLICY', 'manual'),
     'operator_login' => env('MIGRATOR_OPERATOR_LOGIN'),

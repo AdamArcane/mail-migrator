@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
-umask 077
 cd "$(dirname "$0")/.."
-python3 ops/notification-report.py \
-    | bash bin/console migrator:notifications --operations
+exec php artisan migrator:check-notifications
