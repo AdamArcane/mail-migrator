@@ -27,6 +27,24 @@ Open the printed URL in a browser and simulate consent using either provider. Th
 
 Use `docker compose exec -u www-data app php artisan migrator:revoke <request-id>` to disable an invitation and its existing status sessions.
 
+## Live source editing
+
+This checkout includes `compose.override.yaml`, which Docker Compose loads
+automatically. It mounts the application source into the container and disables
+PHP opcode caching. After the initial build, edit PHP, Blade, CSS or JavaScript
+in this checkout and refresh the browser; no rebuild is needed. Dependencies and
+writable Laravel runtime files stay inside the container, and the database stays
+in the existing named volume.
+
+Apply the development mounts once with `sudo docker compose up -d --no-deps app`.
+Dependency or Dockerfile changes still require a rebuild. After editing `.env`,
+run `sudo docker compose up -d --no-deps app`; database schema changes still need
+`sudo docker compose exec -u www-data app php artisan migrate --force`.
+Avoid caching Laravel configuration, routes or views during development.
+
+For an image-only deployment without these development mounts, explicitly use
+`docker compose -f compose.yaml up -d --build app`.
+
 ## Tests
 
 ```sh
