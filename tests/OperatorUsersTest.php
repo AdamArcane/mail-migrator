@@ -24,6 +24,8 @@ final class OperatorUsersTest extends TestCase
         $this->post('/operator/settings/users/1', ['role' => 'admin', 'enabled' => 0])->assertRedirect('/operator/login');
         $this->signInOperator('operator');
         $this->get('/operator/settings/users')->assertForbidden();
+        $this->get('/operator/settings/users/new')->assertForbidden();
+        $this->get('/operator/settings/users/'.Auth::id().'/edit')->assertForbidden();
         $this->post('/operator/settings/users', $this->account())->assertForbidden();
         $this->post('/operator/settings/users/'.Auth::id(), ['role' => 'admin', 'enabled' => 1])->assertForbidden();
         $this->assertDatabaseCount('operators', 1);
@@ -34,7 +36,8 @@ final class OperatorUsersTest extends TestCase
     {
         $this->signInOperator();
         $this->get('/operator/settings')->assertOk()->assertSee('Settings categories')->assertSee('Notifications')->assertSee('Users')->assertSee('Email delivery');
-        $this->get('/operator/settings/users')->assertOk()->assertSee('Create account')->assertHeader('Cache-Control', 'no-store, private');
+        $this->get('/operator/settings/users')->assertOk()->assertSee('Create account')->assertSee('aria-label="Workspace accounts"', false)->assertDontSee('name="password"', false)->assertHeader('Cache-Control', 'no-store, private');
+        $this->get('/operator/settings/users/new')->assertOk()->assertSee('Confirm password');
         foreach (['operator', 'admin'] as $role) {
             $this->post('/operator/settings/users', $this->account(strtoupper($role).'@EXAMPLE.COM', $role))->assertRedirect('/operator/settings/users');
             $user = Operator::where('email', $role.'@example.com')->firstOrFail();
@@ -119,7 +122,7 @@ final class OperatorUsersTest extends TestCase
         $this->assertNotSame($version, $updated->session_version);
         $this->assertSame('operator', $updated->role);
         $this->assertTrue($updated->enabled);
-        $this->get('/operator/settings/users')->assertOk()->assertSee('Reset password')->assertDontSee('a-new-long-password')->assertDontSee($updated->password);
+        $this->get('/operator/settings/users/'.$user->id.'/edit')->assertOk()->assertSee('Reset password')->assertDontSee('a-new-long-password')->assertDontSee($updated->password);
         $this->actingAs($updated)->withSession(['operator_session_version' => $version]);
         $this->get('/operator')->assertRedirect('/operator/login');
         $this->post('/operator/login', ['email' => $updated->email, 'password' => 'a-long-unique-password'])->assertSessionHasErrors('email');
@@ -134,13 +137,13 @@ final class OperatorUsersTest extends TestCase
         $hash = $user->password;
         $path = '/operator/settings/users/'.$user->id.'/password';
         foreach ([['short', 'short'], ['a-new-long-password', 'mismatch'], [str_repeat('é', 40), str_repeat('é', 40)], [['invalid'], 'invalid']] as [$password, $confirmation]) {
-            $this->from('/operator/settings/users')->post($path, ['password' => $password, 'password_confirmation' => $confirmation])
+            $this->from('/operator/settings/users/'.$user->id.'/edit')->post($path, ['password' => $password, 'password_confirmation' => $confirmation])
                 ->assertSessionHasErrors(['password'], null, 'reset'.$user->id);
             $this->assertSame($hash, $user->fresh()->password);
             $this->assertArrayNotHasKey('password', session()->getOldInput());
             $this->assertArrayNotHasKey('password_confirmation', session()->getOldInput());
         }
-        $this->get('/operator/settings/users')->assertOk()->assertSee('Reset password')->assertSee('role="alert"', false);
+        $this->get('/operator/settings/users/'.$user->id.'/edit')->assertOk()->assertSee('Reset password')->assertSee('role="alert"', false);
         $this->post('/operator/settings/users/999999/password', ['password' => 'a-new-long-password', 'password_confirmation' => 'a-new-long-password'])->assertNotFound();
     }
 

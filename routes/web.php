@@ -41,9 +41,16 @@ Route::middleware(App\Http\OperatorSession::class)->group(function (): void {
 Route::get('/operator/overview', [OperatorController::class, 'overview'])->name('operator.overview');
 Route::get('/operator', [OperatorController::class, 'index'])->name('operator.index');
 Route::get('/operator/settings/users', [App\Http\OperatorUsersController::class, 'index'])->name('admin.users');
+Route::get('/operator/settings/users/new', [App\Http\OperatorUsersController::class, 'create'])->name('admin.users.new');
+Route::get('/operator/settings/users/{id}/edit', [App\Http\OperatorUsersController::class, 'edit'])->whereNumber('id')->name('admin.users.edit');
 Route::post('/operator/settings/users', [App\Http\OperatorUsersController::class, 'store'])->name('admin.users.store');
 Route::post('/operator/settings/users/{id}', [App\Http\OperatorUsersController::class, 'update'])->whereNumber('id')->name('admin.users.update');
 Route::post('/operator/settings/users/{id}/password', [App\Http\OperatorUsersController::class, 'resetPassword'])->whereNumber('id')->name('admin.users.password');
+Route::get('/operator/settings/source-providers', [App\Http\OAuthSettingsController::class, 'index'])->name('admin.sources');
+Route::get('/operator/settings/source-providers/oauth/{provider}/edit', [App\Http\OAuthSettingsController::class, 'edit'])->whereIn('provider', ['google', 'microsoft'])->name('admin.sources.oauth.edit');
+Route::get('/operator/settings/source-providers/imap/new', [App\Http\ImapSourceProfilesController::class, 'form'])->name('admin.sources.imap.new');
+Route::get('/operator/settings/source-providers/imap/{id}/edit', [App\Http\ImapSourceProfilesController::class, 'form'])->whereUuid('id')->name('admin.sources.imap.edit');
+Route::post('/operator/settings/source-providers/imap/{id?}', [App\Http\ImapSourceProfilesController::class, 'save'])->whereUuid('id')->name('admin.sources.imap.save');
 Route::get('/operator/settings/oauth', [App\Http\OAuthSettingsController::class, 'index'])->name('admin.oauth');
 Route::post('/operator/settings/oauth/{provider}', [App\Http\OAuthSettingsController::class, 'save'])->whereIn('provider', ['google', 'microsoft'])->name('admin.oauth.save');
 Route::get('/operator/settings', [AdminSettingsController::class, 'index'])->name('admin.settings');

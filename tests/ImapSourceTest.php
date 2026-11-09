@@ -252,4 +252,78 @@ final class ImapSourceTest extends TestCase
         $this->assertTrue(ImapEndpoint::publicAddress('8.8.8.8'));
         $this->assertTrue(ImapEndpoint::publicAddress('1.1.1.1'));
     }
+
+    public function test_install_presets_appear_on_invitations_and_seeding_preserves_admin_edits(): void
+    {
+        $job = $this->invitation();
+        $this->get('/migration/'.$job->id)->assertSee('AOL Mail')->assertSee('Apple iCloud Mail')
+            ->assertSee('Fastmail')->assertSee('Yahoo Mail')->assertSee('Other email (IMAP)');
+
+        DB::table('imap_source_profiles')->where('name', 'Fastmail')->update(['name' => 'Our Fastmail', 'enabled' => false]);
+        $migration = require database_path('migrations/2026_11_08_000008_seed_imap_source_profiles.php');
+        $migration->up();
+
+        $this->assertDatabaseMissing('imap_source_profiles', ['name' => 'Fastmail']);
+        $this->assertDatabaseHas('imap_source_profiles', ['name' => 'Our Fastmail', 'host' => 'imap.fastmail.com', 'enabled' => false]);
+        $this->get('/migration/'.$job->id)->assertDontSee('Our Fastmail');
+    }
+
+    public function test_custom_profile_pins_server_for_connection_and_retry_after_edit_and_disable(): void
+    {
+        $settings = '/operator/settings/source-providers';
+        $this->signInOperator();
+        $this->post($settings.'/imap', ['name' => 'Company Mail', 'host' => 'IMAP.example.com', 'security' => 'tls', 'enabled' => 1])
+            ->assertRedirect($settings);
+        $profile = DB::table('imap_source_profiles')->where('name', 'Company Mail')->first();
+        $this->get($settings)->assertOk()->assertSee('aria-label="Source providers"', false)->assertSee('Company Mail')->assertDontSee('name="oauth_client_secret"', false)
+            ->assertSee('Google')->assertSee('Microsoft 365')->assertSee('Other email (IMAP)');
+        $this->get($settings.'/imap/new')->assertOk()->assertSee('Add custom IMAP provider');
+        $this->get($settings.'/imap/'.$profile->id.'/edit')->assertOk()->assertSee('Edit Company Mail')->assertSee('imap.example.com');
+        $job = $this->invitation();
+        $this->get('/migration/'.$job->id)->assertSee('Company Mail')->assertSee('Other email (IMAP)');
+        $this->post('/migration/'.$job->id.'/authorize', ['provider' => 'imap-'.$profile->id])->assertStatus(303);
+        $this->get('/migration/'.$job->id.'/imap')->assertOk()->assertSee('Connect your Company Mail mailbox')
+            ->assertDontSee('name="source_host"', false)->assertDontSee('name="source_port"', false)->assertDontSee('name="source_security"', false)
+            ->assertSee('name="source_login"', false)->assertSee('name="source_password"', false);
+        $nonce = session('imap_flow.nonce');
+
+        $this->post($settings.'/imap/'.$profile->id, ['name' => 'Company Mail', 'host' => 'replacement.example.com', 'security' => 'starttls', 'enabled' => 0])
+            ->assertRedirect($settings);
+        $this->mock(GenericImapFolders::class)->shouldReceive('discover')->twice()
+            ->with('imap.example.com', 'CaseUser', ' private fixture password ', 993, 'tls')->andReturn(self::FOLDERS);
+        $this->post('/migration/'.$job->id.'/imap', ['connection_nonce' => $nonce] + array_replace($this->details(), ['source_host' => 'injected.example.com']))
+            ->assertStatus(303);
+        $job = DB::table('migration_requests')->find($job->id);
+        $this->assertSame($profile->id, $job->imap_profile_id);
+        $this->assertSame('imap.example.com', $job->imap_host);
+        $scope = $this->queue($job);
+        $this->assertSame($profile->id, json_decode($scope, true)['source_profile_id']);
+        DB::table('migration_requests')->where('id', $job->id)->update(['status' => 'test_running']);
+        $attempt = (string) Str::uuid();
+        MigrationAttempt::record($attempt, $job->id);
+        $this->artisan('migrator:imap-test', $this->args($job, 'failed', $attempt, $scope) + ['--reason' => 'copy_failed'])->assertSuccessful();
+        $this->post('/migration/'.$job->id.'/imap', $this->begin($job) + array_replace($this->details(), ['source_login' => 'OtherUser']))
+            ->assertStatus(303);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'imap_profile_id' => $profile->id, 'imap_host' => 'imap.example.com', 'imap_login' => 'CaseUser']);
+
+        $fresh = $this->invitation();
+        $this->get('/migration/'.$fresh->id)->assertDontSee('Company Mail')->assertSee('Other email (IMAP)');
+        $this->post('/migration/'.$fresh->id.'/authorize', ['provider' => 'imap-'.$profile->id])->assertSessionHasErrors('provider');
+    }
+
+    public function test_custom_profile_management_requires_admin_and_rejects_invalid_endpoints(): void
+    {
+        $settings = '/operator/settings/source-providers';
+        $input = ['name' => 'Company Mail', 'host' => 'imap.example.com', 'security' => 'tls', 'enabled' => 1];
+        $this->get($settings)->assertRedirect('/operator/login');
+        $this->signInOperator('operator');
+        $this->get($settings)->assertForbidden();
+        $this->get($settings.'/imap/new')->assertForbidden();
+        $this->post($settings.'/imap', $input)->assertForbidden();
+        $this->signInOperator();
+        $this->post($settings.'/imap', array_replace($input, ['host' => '127.0.0.1']))->assertSessionHasErrors('host', null, 'imapCreate');
+        $this->post($settings.'/imap', array_replace($input, ['security' => 'plain']))->assertSessionHasErrors('security', null, 'imapCreate');
+        $this->assertDatabaseMissing('imap_source_profiles', ['name' => 'Company Mail']);
+    }
+
 }

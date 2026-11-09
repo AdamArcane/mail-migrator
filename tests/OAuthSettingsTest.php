@@ -25,6 +25,7 @@ final class OAuthSettingsTest extends TestCase
         $this->get('/operator/settings/oauth')->assertRedirect('/operator/login');
         $this->signInOperator('operator');
         $this->get('/operator/settings/oauth')->assertForbidden();
+        $this->get('/operator/settings/source-providers/oauth/google/edit')->assertForbidden();
         $this->post('/operator/settings/oauth/google', self::GOOGLE)->assertForbidden();
         $this->assertDatabaseCount('oauth_settings', 0);
     }
@@ -34,7 +35,7 @@ final class OAuthSettingsTest extends TestCase
         config(['app.url' => 'https://localhost', 'google-oauth.client_id' => 'env.apps.googleusercontent.com', 'google-oauth.client_secret' => 'env-secret']);
         $this->assertSame('env-secret', OAuthSettings::get('google')['client_secret']);
         $this->signInOperator();
-        $this->get('/operator/settings/oauth')->assertOk()->assertSee('Using server environment settings.')->assertDontSee('env-secret');
+        $this->get('/operator/settings/source-providers/oauth/google/edit')->assertOk()->assertSee('Using server environment settings.')->assertDontSee('env-secret');
         foreach (['google' => self::GOOGLE, 'microsoft' => self::MICROSOFT] as $provider => $settings) {
             $path = '/operator/settings/oauth/'.$provider;
             $this->post($path, $settings)->assertStatus(303);
@@ -43,7 +44,7 @@ final class OAuthSettingsTest extends TestCase
             $this->assertSame($settings['oauth_client_secret'], Crypt::decryptString($encrypted));
             $this->post($path, array_replace($settings, ['oauth_client_secret' => '']))->assertStatus(303);
             $this->assertSame($encrypted, DB::table('oauth_settings')->where('provider', $provider)->value('client_secret'));
-            $this->get('/operator/settings/oauth')->assertOk()->assertSee('/oauth/'.$provider.'/callback')
+            $this->get('/operator/settings/source-providers/oauth/'.$provider.'/edit')->assertOk()->assertSee('/oauth/'.$provider.'/callback')
                 ->assertDontSee($settings['oauth_client_secret'])->assertDontSee($encrypted);
             $invite = TestInvitation::issue('manual', true);
             $this->get('/invite/'.$invite['token'])->assertStatus(303);

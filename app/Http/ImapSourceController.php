@@ -5,7 +5,6 @@ namespace App\Http;
 use App\Support\GenericImapFolders;
 use App\Support\ImapEndpoint;
 use App\Support\SourceConnection;
-use App\Support\TestJobScope;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -37,9 +36,21 @@ final class ImapSourceController
         $this->authorize($request, $id);
         $scope = SourceConnection::retryScope($id);
         abort_if($scope !== null && ($scope['source_provider'] ?? 'google') !== 'imap', 409, 'Resume the original source provider.');
+        $provider = $request->input('provider');
+        $profileId = is_string($provider) && str_starts_with($provider, 'imap-') ? substr($provider, 5) : null;
+        $endpoint = [];
+        if ($scope !== null) {
+            abort_if($profileId !== null && $profileId !== ($scope['source_profile_id'] ?? null), 409, 'Resume the original source provider.');
+            $profileId = $scope['source_profile_id'] ?? null;
+        } elseif ($profileId !== null) {
+            $profile = DB::table('imap_source_profiles')->where('id', $profileId)->where('enabled', true)->first();
+            abort_if($profile === null, 404, 'This provider is no longer available.');
+            $endpoint = ['imap_host' => $profile->host, 'imap_port' => ImapEndpoint::port($profile->security), 'imap_security' => $profile->security, 'imap_login' => null];
+        }
+
         $nonce = bin2hex(random_bytes(32));
-        $changed = $this->eligible($id)->update(array_replace(SourceConnection::clear(), [
-            'source_provider' => 'imap', 'status' => 'awaiting_authorization', 'imap_state_hash' => hash('sha256', $nonce),
+        $changed = $this->eligible($id)->update(array_replace(SourceConnection::clear(), $endpoint, [
+            'source_provider' => 'imap', 'imap_profile_id' => $profileId, 'status' => 'awaiting_authorization', 'imap_state_hash' => hash('sha256', $nonce),
             'google_authorized_email' => null, 'expected_source_email' => $scope['source'] ?? null,
             'google_connection_id' => null, 'google_state_hash' => null,
             'test_job_scope' => null, 'approved_preflight_id' => null, 'source_folders' => null,
@@ -57,10 +68,10 @@ final class ImapSourceController
         $this->authorize($request, $id);
         $flow = $request->session()->get('imap_flow');
         abort_unless(is_array($flow) && ($flow['id'] ?? null) === $id && ($flow['expires'] ?? 0) > now()->timestamp, 419);
-        $job = $this->eligible($id)->where('source_provider', 'imap')->where('status', 'awaiting_authorization')
-            ->where('imap_state_hash', hash('sha256', $flow['nonce']))->first(['imap_host', 'imap_port', 'imap_security', 'imap_login']);
-        abort_if($job === null, 409, 'This connection form is no longer current. Reopen the invitation.');
-        return response()->view('imap-source', ['id' => $id, 'connection' => $job,
+        $job = $this->currentForm($id, $flow['nonce']);
+        $profileName = $job->imap_profile_id === null ? null
+            : DB::table('imap_source_profiles')->where('id', $job->imap_profile_id)->value('name');
+        return response()->view('imap-source', ['id' => $id, 'connection' => $job, 'profileName' => $profileName,
             'retryScope' => SourceConnection::retryScope($id), 'nonce' => $flow['nonce']], headers: ['Cache-Control' => 'no-store']);
     }
 
@@ -79,6 +90,10 @@ final class ImapSourceController
             // A retry may update its password, never its original mailbox endpoint.
             $request->merge(['source_host' => $scope['source_host'], 'source_port' => $scope['source_port'],
                 'source_security' => $scope['source_security'], 'source_login' => $scope['source']]);
+        }
+        $job = $this->currentForm($id, $flow['nonce']);
+        if ($scope === null && $job->imap_profile_id !== null) {
+            $request->merge(['source_host' => $job->imap_host, 'source_port' => $job->imap_port, 'source_security' => $job->imap_security]);
         }
         $input = $request->validate([
             'source_host' => ['required', 'string', 'max:253', 'regex:/\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?\z/i'],
@@ -117,5 +132,14 @@ final class ImapSourceController
         abort_unless($changed === 1, 409, 'The connection changed. Reopen the invitation.');
         $request->session()->forget('imap_flow');
         return new RedirectResponse(route('migration.status', ['id' => $id], false), 303);
+    }
+
+    private function currentForm(string $id, string $nonce): object
+    {
+        $job = $this->eligible($id)->where('source_provider', 'imap')->where('status', 'awaiting_authorization')
+            ->where('imap_state_hash', hash('sha256', $nonce))
+            ->first(['imap_host', 'imap_port', 'imap_security', 'imap_login', 'imap_profile_id']);
+        abort_if($job === null, 409, 'This connection form is no longer current. Reopen the invitation.');
+        return $job;
     }
 }

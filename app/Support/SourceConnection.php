@@ -76,7 +76,7 @@ final class SourceConnection
     {
         return ['source' => $job->google_authorized_email] + (self::isImap($job) ? [
             'source_provider' => 'imap', 'source_host' => $job->imap_host, 'source_port' => (int) $job->imap_port, 'source_security' => $job->imap_security,
-        ] : (($job->source_provider ?? 'google') === 'microsoft' ? [
+        ] + (isset($job->imap_profile_id) ? ['source_profile_id' => $job->imap_profile_id] : []) : (($job->source_provider ?? 'google') === 'microsoft' ? [
             'source_provider' => 'microsoft', 'source_host' => MicrosoftOAuth::HOST, 'source_port' => 993, 'source_security' => 'tls',
         ] : []));
     }
@@ -86,6 +86,7 @@ final class SourceConnection
         return match ($scope['source_provider'] ?? 'google') {
             'imap' => isset($scope['source_host'], $scope['source_port'], $scope['source_security'], $scope['source'])
                 && is_string($scope['source_host']) && is_int($scope['source_port']) && is_string($scope['source_security']) && is_string($scope['source'])
+                && (! array_key_exists('source_profile_id', $scope) || (is_string($scope['source_profile_id']) && \Illuminate\Support\Str::isUuid($scope['source_profile_id'])))
                 && ImapEndpoint::valid($scope['source_host'], $scope['source_port'], $scope['source_security'], $scope['source']),
             'microsoft' => SourceMailbox::valid($scope['source'] ?? null)
                 && ($scope['source_host'] ?? null) === MicrosoftOAuth::HOST && ($scope['source_port'] ?? null) === 993
@@ -101,7 +102,7 @@ final class SourceConnection
     {
         return self::validScope($scope) && self::matches($job, $scope['source'])
             && ($scope['source_provider'] ?? 'google') === ($job->source_provider ?? 'google')
-            && (! self::isImap($job) || ($scope['source_host'] === $job->imap_host && $scope['source_port'] === (int) $job->imap_port && $scope['source_security'] === $job->imap_security));
+            && (! self::isImap($job) || (($scope['source_profile_id'] ?? null) === ($job->imap_profile_id ?? null) && $scope['source_host'] === $job->imap_host && $scope['source_port'] === (int) $job->imap_port && $scope['source_security'] === $job->imap_security));
     }
 
     public static function retryScope(string $id): ?array

@@ -10,6 +10,11 @@ class ImapEndpoint
             && (($security === 'tls' && $port === 993) || ($security === 'starttls' && $port === 143));
     }
 
+    public static function port(string $security): int
+    {
+        return $security === 'starttls' ? 143 : 993;
+    }
+
     public static function publicAddress(string $address): bool
     {
         if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {

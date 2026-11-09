@@ -12,7 +12,7 @@ be accepted as the Exchange IMAP login for that mailbox.
    by the tenant. The app requests `https://outlook.office.com/IMAP.AccessAsUser.All`
    and `offline_access`, along with OpenID Connect identity scopes.
    [Microsoft OAuth setup](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth/)
-4. In **Settings → OAuth**, enter the tenant ID, client ID, and client secret
+4. In **Settings → Source Providers**, enter the tenant ID, client ID, and client secret
    value. The app encrypts the saved secret. Server-managed installations can
    instead use `MICROSOFT_OAUTH_TENANT_ID`, `MICROSOFT_OAUTH_CLIENT_ID`, and
    `MICROSOFT_OAUTH_CLIENT_SECRET`. Saved settings take precedence.

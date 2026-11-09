@@ -33,7 +33,7 @@ abstract class OAuthConsentController
         $updated = $this->eligible($id)->update([
             'google_state_hash' => hash('sha256', $state),
             'source_provider' => static::PROVIDER, 'imap_host' => null, 'imap_port' => null, 'imap_security' => null,
-            'imap_login' => null, 'imap_password' => null, 'imap_state_hash' => null,
+            'imap_login' => null, 'imap_profile_id' => null, 'imap_password' => null, 'imap_state_hash' => null,
             'status' => 'awaiting_authorization', 'queued_at' => null, 'authorized_at' => null,
             'google_authorized_email' => null, 'expected_source_email' => $retrySource, 'google_token' => null,
             'google_connection_id' => null, 'google_refresh_token' => null,

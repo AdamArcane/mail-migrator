@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Http\GoogleConsentController;
 use App\Http\ImapSourceController;
 use App\Http\MicrosoftConsentController;
+use Illuminate\Support\Facades\DB;
 
 final class SupportedSourceProviders
 {
@@ -17,11 +18,20 @@ final class SupportedSourceProviders
 
     public static function labels(): array
     {
-        return array_map(fn (array $provider) => $provider['name'], array_filter(self::PROVIDERS, fn (array $provider) => $provider['controller']::enabled()));
+        $labels = array_map(fn (array $provider) => $provider['name'], array_filter(self::PROVIDERS, fn (array $provider) => $provider['controller']::enabled()));
+        if (isset($labels['imap'])) {
+            $fallback = $labels['imap'];
+            unset($labels['imap']);
+            foreach (DB::table('imap_source_profiles')->where('enabled', true)->orderBy('name')->get(['id', 'name']) as $profile) {
+                $labels['imap-'.$profile->id] = $profile->name;
+            }
+            $labels['imap'] = $fallback;
+        }
+        return $labels;
     }
 
     public static function authorizer(string $provider): string
     {
-        return self::PROVIDERS[$provider]['controller'];
+        return str_starts_with($provider, 'imap-') ? ImapSourceController::class : self::PROVIDERS[$provider]['controller'];
     }
 }

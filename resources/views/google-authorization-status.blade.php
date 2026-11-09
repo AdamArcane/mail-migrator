@@ -1,6 +1,7 @@
 @php
     $retrySource = $retrySource ?? null;
     $recipientStatus = \App\Support\RecipientStatus::for($job);
+    $selectedProvider = isset($job->imap_profile_id) ? 'imap-'.$job->imap_profile_id : $job->source_provider;
     $changeable = $recipientStatus['connected'] && $retrySource === null
         && in_array($job->status, ['awaiting_start', 'test_requested', 'preflight_requested', 'preflight_ready', 'preflight_failed'], true);
 @endphp
@@ -26,7 +27,7 @@
                 <label for="source-provider">Source provider</label>
                 <select id="source-provider" name="provider" required>
                     @foreach ($supportedProviders as $key => $label)
-                        <option value="{{ $key }}" @selected($key === $job->source_provider)>{{ $label }}</option>
+                        <option value="{{ $key }}" @selected($key === $selectedProvider)>{{ $label }}</option>
                     @endforeach
                 </select>
             </div>

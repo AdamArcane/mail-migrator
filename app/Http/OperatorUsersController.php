@@ -14,6 +14,16 @@ final class OperatorUsersController
         return view('operator-users', ['users' => Operator::orderBy('email')->paginate(20)]);
     }
 
+    public function create()
+    {
+        return view('operator-user-create');
+    }
+
+    public function edit(int $id)
+    {
+        return view('operator-user-edit', ['user' => Operator::findOrFail($id)]);
+    }
+
     public function store(Request $request)
     {
         $request->merge(['email' => is_string($request->input('email')) ? strtolower(trim($request->input('email'))) : $request->input('email')]);

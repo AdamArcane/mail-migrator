@@ -341,3 +341,6 @@ body.workspace-ui { padding: 0; background: var(--canvas); color: var(--ink); fo
     .settings-categories { grid-template-columns: minmax(0, 1fr); gap: 20px; }
     .settings-navigation { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+.settings-table-detail { display: block; margin-top: 4px; color: var(--muted); font-size: .875rem; font-weight: 400; }
+.settings-content th[scope="row"] { overflow-wrap: anywhere; }

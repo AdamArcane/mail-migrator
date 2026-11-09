@@ -98,9 +98,13 @@ Setup installs and starts the runtime; it cannot supply your account credentials
   `/operator/login`. Passwords are prompted securely; no default account is created.
   Set `APP_URL` to your HTTPS origin. Production sessions require HTTPS.
   See [operator authentication and roles](docs/operator-authentication.md).
-- **OAuth:** set the Google and Microsoft 365 app credentials under **Settings → OAuth**
+- **Source Providers:** set the Google and Microsoft 365 app credentials under **Settings → Source Providers**
   and register the callback URLs shown there. Saved client secrets are encrypted.
   Environment variables remain the fallback for providers without saved settings.
+  Add named IMAP providers here to let recipients connect with just their username
+  and password. Fresh installs include AOL Mail, Apple iCloud Mail, Fastmail, and
+  Yahoo Mail presets. Use the provider’s app password for these services.
+  Other email (IMAP) remains available for manual server entry.
 - **Notifications:** SMTP settings and alert recipients are optional and are
   configured through the operator console.
 

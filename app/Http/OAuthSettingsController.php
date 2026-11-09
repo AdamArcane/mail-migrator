@@ -18,17 +18,32 @@ final class OAuthSettingsController
     {
         $providers = [];
         foreach (self::PROVIDERS as $provider => $label) {
-            $saved = OAuthSettings::saved($provider);
-            $providers[$provider] = [
-                'label' => $label,
-                'client_id' => $saved?->client_id ?? config($provider.'-oauth.client_id'),
-                'tenant_id' => $saved?->tenant_id ?? config($provider.'-oauth.tenant_id'),
-                'saved' => $saved !== null,
-                'environment_secret' => filled(config($provider.'-oauth.client_secret')),
-                'callback' => rtrim(config('app.url'), '/').route($provider.'.callback', absolute: false),
-            ];
+            $providers[$provider] = $this->settings($provider);
         }
-        return view('oauth-settings', ['providers' => $providers]);
+        return view('source-providers', [
+            'providers' => $providers,
+            'imapProfiles' => DB::table('imap_source_profiles')->orderBy('name')->paginate(20),
+            'imapAvailable' => ImapSourceController::enabled(),
+        ]);
+    }
+
+    public function edit(string $provider): View
+    {
+        return view('oauth-provider-edit', ['provider' => $provider, 'settings' => $this->settings($provider)]);
+    }
+
+    private function settings(string $provider): array
+    {
+        $saved = OAuthSettings::saved($provider);
+        return [
+            'label' => self::PROVIDERS[$provider],
+            'client_id' => $saved?->client_id ?? config($provider.'-oauth.client_id'),
+            'tenant_id' => $saved?->tenant_id ?? config($provider.'-oauth.tenant_id'),
+            'saved' => $saved !== null,
+            'environment_secret' => filled(config($provider.'-oauth.client_secret')),
+            'callback' => rtrim(config('app.url'), '/').route($provider.'.callback', absolute: false),
+            'available' => $provider === 'google' ? GoogleConsentController::enabled() : MicrosoftConsentController::enabled(),
+        ];
     }
 
     public function save(Request $request, string $provider): RedirectResponse
@@ -62,6 +77,6 @@ final class OAuthSettingsController
             ]], ['provider'], ['client_id', 'tenant_id', 'client_secret']);
         });
 
-        return redirect()->route('admin.oauth', [], 303)->with('operator_notice', self::PROVIDERS[$provider].' settings saved.');
+        return redirect()->route('admin.sources', [], 303)->with('operator_notice', self::PROVIDERS[$provider].' settings saved.');
     }
 }

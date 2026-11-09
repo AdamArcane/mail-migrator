@@ -95,7 +95,7 @@ final class ClientMigrationController
             ->where('expires_at', '>', now())
             ->select(['id', 'status', 'start_policy', 'google_oauth', 'mock_provider',
                 'google_authorized_email', 'expected_source_email', 'google_token_expires_at',
-                'google_refresh_token_expires_at', 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login'])
+                'google_refresh_token_expires_at', 'source_provider', 'imap_profile_id', 'imap_host', 'imap_port', 'imap_security', 'imap_login'])
             ->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->selectRaw('imap_password IS NOT NULL AS imap_has_password')->first();
 
         abort_if($job === null, 404);

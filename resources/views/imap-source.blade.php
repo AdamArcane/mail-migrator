@@ -2,8 +2,8 @@
 @section('title', 'Connect IMAP mailbox')
 @section('content')
     <p class="eyebrow">CONNECT YOUR MAILBOX</p>
-    <h1>Connect your IMAP mailbox</h1>
-    <p>Enter the IMAP settings from your current email provider. This only checks the connection. Arcane Tech must review and approve the migration before any messages are copied.</p>
+    <h1>{{ $profileName ? 'Connect your '.$profileName.' mailbox' : 'Connect your IMAP mailbox' }}</h1>
+    <p>{{ $connection->imap_profile_id ? 'Enter your mailbox username and password.' : 'Enter the IMAP settings from your current email provider.' }} This only checks the connection. Arcane Tech must review and approve the migration before any messages are copied.</p>
     @if ($retryScope)
         <p>Resume the original mailbox: <strong>{{ $retryScope['source'] }}</strong> on <strong>{{ $retryScope['source_host'] }}</strong>. Enter its current password below.</p>
     @endif
@@ -13,7 +13,7 @@
         <input type="hidden" name="connection_nonce" value="{{ $nonce }}">
         @if ($retryScope)
             <p>Connection: {{ strtoupper($retryScope['source_security']) }} · Port {{ $retryScope['source_port'] }}</p>
-        @else
+        @elseif (!$connection->imap_profile_id)
             <div class="form-field">
                 <label for="source-host">IMAP server</label>
                 <input id="source-host" name="source_host" value="{{ old('source_host', $connection->imap_host) }}" placeholder="imap.example.com" required autocomplete="off" maxlength="253">
@@ -32,13 +32,15 @@
                 <input id="source-port" type="number" name="source_port" value="{{ old('source_port', $connection->imap_port ?? 993) }}" min="1" max="65535" required>
                 @error('source_port')<p role="alert">{{ $message }}</p>@enderror
             </div>
+        @endif
+        @unless ($retryScope)
             <div class="form-field">
                 <label for="source-login">Username or email address</label>
                 <input id="source-login" name="source_login" value="{{ old('source_login', $connection->imap_login) }}" required autocomplete="username" maxlength="254" spellcheck="false">
                 <p>Use the exact username your provider gives you.</p>
                 @error('source_login')<p role="alert">{{ $message }}</p>@enderror
             </div>
-        @endif
+        @endunless
         <div class="form-field">
             <label for="source-password">Password or app password</label>
             <input id="source-password" type="password" name="source_password" required autocomplete="current-password" maxlength="1024">
