@@ -149,6 +149,8 @@ final class OperatorController
             'destinations' => TestJobScope::destinations(),
             'savedDestinations' => $this->savedDestinations(),
             'folders' => $folders === null ? null : SourceFolders::tree($folders),
+            'selectableFolderNames' => array_values(array_unique(array_column(array_filter($folders ?? [],
+                fn (array $folder) => $folder['selectable'] && SourceFolders::validName($folder['name'])), 'name'))),
         ], headers: ['Content-Security-Policy' => self::POLICY, 'Cache-Control' => 'no-store']);
     }
 

@@ -26,18 +26,13 @@
             <p class="notice notice-action" role="status">Archived {{ $job->archived_at }} UTC. This migration is read-only. Its status remains {{ $statusLabel }}.</p>
         @endif
         @if ($credentialError)<p class="notice notice-action" role="alert">{{ $credentialError }}</p>@endif
-        <p><strong>Connected source mailbox:</strong> {{ $job->google_authorized_email ?? 'Waiting for the recipient to choose and authorize a mailbox' }}</p>
-        <div class="scope-summary" aria-label="Recipient note">
-            <p><strong>Recipient note:</strong></p>
-            @if ($job->recipient_note)
-                <p class="recipient-note-text">{{ $job->recipient_note }}</p>
-            @else
-                <p>No note provided yet.</p>
-            @endif
-        </div>
-        @if ($job->source_provider === 'imap' && $job->imap_host)
-            <p><strong>Source server:</strong> {{ $job->imap_host }} · {{ strtoupper($job->imap_security) }} · Port {{ $job->imap_port }}</p>
-        @endif
+        @php
+            $showSetupPanels = $job->status === 'awaiting_start' && ! $job->archived_at && $active
+                && $fresh && $sourceApproved && $enabled && $retryScope === null && ! empty($selectableFolderNames);
+        @endphp
+        @unless ($showSetupPanels)
+            @include('migration-source-summary')
+        @endunless
         @if ($scope !== null && $job->status !== 'awaiting_start')
             <div class="scope-summary">
                 <p><strong>Migration destination:</strong> {{ $scope['destination'] }} · {{ $scope['destination_host'] }}</p>
@@ -164,14 +159,24 @@
                 @endif
             </form>
         @elseif ($job->status === 'awaiting_start')
-            <p><a href="{{ route('operator.setup', ['id' => $job->id, 'refresh_folders' => 1], false) }}">Refresh source folders</a></p>
-            @if ($folders === null)
-                <p role="alert">Could not list folders from the connected source mailbox. Refresh the list to try again.</p>
-            @elseif ($folders === [])
-                <p>No folders are visible over IMAP. Check the source account’s IMAP settings, then refresh the list.</p>
+            @unless ($showSetupPanels)
+                @if ($folders === null)
+                    <p role="alert">Could not list folders from the connected source mailbox. Refresh the list to try again.</p>
+                @else
+                    <p>No selectable folders are visible over IMAP. Check the source account’s IMAP settings, then refresh the list.</p>
+                @endif
+                <p><a href="{{ route('operator.setup', ['id' => $job->id, 'refresh_folders' => 1], false) }}">Refresh source folders</a></p>
             @else
                 @php
-                    $selectedFolders = old('folders', $scope['folders'] ?? []);
+                    $tooManyFolders = count($selectableFolderNames) > \App\Support\SourceFolders::MAX_SELECTION;
+                    $defaultFolders = $scope['folders'] ?? ($tooManyFolders ? [] : $selectableFolderNames);
+                    $submittedFolders = old('folders', session()->hasOldInput('folder_overrides') ? [] : $defaultFolders);
+                    $selectedFolders = array_values(array_intersect($selectableFolderNames,
+                        array_filter((array) $submittedFolders, 'is_string')));
+                    $folderErrors = array_unique(array_merge($errors->get('folders'), ...array_values($errors->get('folders.*'))));
+                    $foldersOpen = $folderErrors !== [] || $errors->hasAny(['destination_root', 'folder_overrides'])
+                        || ($tooManyFolders && $selectedFolders === []);
+                    $copyControlsOpen = $errors->hasAny(['date_from', 'date_through', 'gmail_labels']);
                     $overrides = $scope['folder_tree']['overrides'] ?? [];
                     if (! isset($scope['folder_tree'])) {
                         foreach ($scope['folder_mapping'] ?? [] as $source => $target) {
@@ -196,69 +201,89 @@
                         ? ($previousAccount ? 'saved:'.$previousAccount->id : 'new')
                         : ($scope['destination'] ?? ''));
                 @endphp
-                <form method="post" action="{{ route('operator.start', ['id' => $job->id], false) }}">
+                <form class="migration-setup-form" method="post" action="{{ route('operator.start', ['id' => $job->id], false) }}">
                     @csrf
                     <input type="hidden" name="source_review_token" value="{{ $sourceReviewToken }}">
-                    <div class="form-field">
-                        <label for="destination">Destination mailbox</label>
-                        <select id="destination" name="destination" required>
-                            <option value="">Choose a destination</option>
-                            @if ($savedDestinations->isNotEmpty())
-                                <optgroup label="Saved destinations">
-                                    @foreach ($savedDestinations as $account)
-                                        <option value="saved:{{ $account->id }}" @selected($selectedDestination === 'saved:'.$account->id)>{{ $account->login }} · {{ $account->host }}</option>
-                                    @endforeach
-                                </optgroup>
-                            @endif
-                            @if ($destinations !== [])
-                                <optgroup label="VM-configured destinations">
-                                    @foreach ($destinations as $email => $host)
-                                        <option value="{{ $email }}" @selected($selectedDestination === $email)>{{ $email }} · {{ $host }}</option>
-                                    @endforeach
-                                </optgroup>
-                            @endif
-                            <option value="new" @selected($selectedDestination === 'new')>Add a new destination</option>
-                        </select>
-                        @error('destination')<p class="field-error" role="alert">{{ $message }}</p>@enderror
-                    </div>
-                    <fieldset id="new-destination" class="form-field folder-options">
-                        <legend>New destination details</legend>
-                        @include('destination-fields', [
-                            'defaultHost' => $managedScope ? $scope['destination_host'] : '',
-                            'defaultLogin' => $managedScope ? $scope['destination'] : '',
-                        ])
-                        <label>
-                            <input type="checkbox" name="save_destination" value="1" @checked(old('save_destination') === '1')>
-                            Save to Destinations for future migrations
-                        </label>
-                        <p class="field-hint">Leave this unchecked to use the new account only for this migration.</p>
-                        @error('save_destination')<p class="field-error" role="alert">{{ $message }}</p>@enderror
-                    </fieldset>
-                    <fieldset class="form-field folder-options" data-folder-picker>
-                        <legend>Source folders</legend>
-                        <label for="destination-root">Destination root (optional)</label>
-                        <input id="destination-root" name="destination_root" type="text" maxlength="8192" data-destination-root
-                            value="{{ is_string($destinationRoot) ? $destinationRoot : '' }}" placeholder="Imported">
-                        <p class="field-hint">Put all selected folders, including INBOX, under this path. Use / between folder levels. Edit a folder below to override its path relative to this root.</p>
-                        <p class="field-hint">The tree shows proposed paths. Review the server’s exact folder names before approving preflight.</p>
+                    <x-migration-panel-section title="Source and destination" id="setup-mailboxes" :open="true">
+                        @include('migration-source-summary')
+                        <div class="form-field">
+                            <label for="destination">Destination mailbox</label>
+                            <select id="destination" name="destination" required>
+                                <option value="">Choose a destination</option>
+                                @if ($savedDestinations->isNotEmpty())
+                                    <optgroup label="Saved destinations">
+                                        @foreach ($savedDestinations as $account)
+                                            <option value="saved:{{ $account->id }}" @selected($selectedDestination === 'saved:'.$account->id)>{{ $account->login }} · {{ $account->host }}</option>
+                                        @endforeach
+                                    </optgroup>
+                                @endif
+                                @if ($destinations !== [])
+                                    <optgroup label="VM-configured destinations">
+                                        @foreach ($destinations as $email => $host)
+                                            <option value="{{ $email }}" @selected($selectedDestination === $email)>{{ $email }} · {{ $host }}</option>
+                                        @endforeach
+                                    </optgroup>
+                                @endif
+                                <option value="new" @selected($selectedDestination === 'new')>Add a new destination</option>
+                            </select>
+                            @error('destination')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                        </div>
+                        <fieldset id="new-destination" class="form-field folder-options">
+                            <legend>New destination details</legend>
+                            @include('destination-fields', [
+                                'defaultHost' => $managedScope ? $scope['destination_host'] : '',
+                                'defaultLogin' => $managedScope ? $scope['destination'] : '',
+                            ])
+                            <label>
+                                <input type="checkbox" name="save_destination" value="1" @checked(old('save_destination') === '1')>
+                                Save to Destinations for future migrations
+                            </label>
+                            <p class="field-hint">Leave this unchecked to use the new account only for this migration.</p>
+                            @error('save_destination')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                        </fieldset>
+                    </x-migration-panel-section>
+                    <x-migration-panel-section title="Folders" id="setup-folders" :open="$foldersOpen" data-folder-picker>
+                        <x-slot:summary>
+                            <span data-folder-heading-count role="status">{{ count($selectedFolders) }} {{ count($selectedFolders) === 1 ? 'folder' : 'folders' }} to migrate</span>
+                        </x-slot:summary>
+                        @if ($tooManyFolders)
+                            <p class="field-hint">This mailbox has {{ number_format(count($selectableFolderNames)) }} selectable folders. Choose up to {{ \App\Support\SourceFolders::MAX_SELECTION }} for this migration.</p>
+                        @endif
+                        <details class="folder-root" @if ($destinationRoot || $errors->has('destination_root')) open @endif>
+                            <summary>Destination root <span data-destination-root-status>{{ is_string($destinationRoot) && $destinationRoot !== '' ? $destinationRoot : 'Optional' }}</span></summary>
+                            <label class="visually-hidden" for="destination-root">Destination root</label>
+                            <input id="destination-root" name="destination_root" type="text" maxlength="8192" data-destination-root
+                                value="{{ is_string($destinationRoot) ? $destinationRoot : '' }}" placeholder="e.g. Imported Mail">
+                            <p class="field-hint">Place every selected folder under one path. Use / between folder levels.</p>
+                            @error('destination_root')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                        </details>
                         <noscript><p class="field-hint">Enable JavaScript to edit individual folder mappings.</p></noscript>
-                        @error('destination_root')<p class="field-error" role="alert">{{ $message }}</p>@enderror
                         <input type="hidden" name="folder_overrides" value="{{ json_encode($overrides) }}" data-folder-overrides>
                         @error('folder_overrides')<p class="field-error" role="alert">{{ $message }}</p>@enderror
-                        <p class="field-hint">Choose up to {{ \App\Support\SourceFolders::MAX_SELECTION }} folders. Leave any folder unchecked to exclude it. Selecting or clearing a parent applies to all its subfolders, including collapsed folders. You can adjust individual folders afterward.</p>
-                        <div class="folder-toolbar" role="group" aria-label="Folder selection">
-                            <button class="button button-secondary" type="button" data-folder-action="all">Select all</button>
-                            <button class="button button-secondary" type="button" data-folder-action="none">None</button>
-                            <button class="button button-secondary" type="button" data-folder-action="invert">Invert</button>
+                        <div class="folder-toolbar">
+                            <span class="folder-selection-count" data-folder-count>{{ count($selectedFolders) }} of {{ count($selectableFolderNames) }} folders selected</span>
+                            <div class="folder-bulk-actions" role="group" aria-label="Folder selection">
+                                <button class="button button-secondary" type="button" data-folder-action="all" @disabled($tooManyFolders)>Select all</button>
+                                <button class="button button-secondary" type="button" data-folder-action="none">Clear</button>
+                                <button class="button button-secondary" type="button" data-folder-action="invert">Invert</button>
+                            </div>
+                            <a href="{{ route('operator.setup', ['id' => $job->id, 'refresh_folders' => 1], false) }}">Refresh folders</a>
                         </div>
-                        <p class="field-hint" data-folder-count role="status" aria-live="polite">Choose folders to include</p>
-                        @include('source-folder-tree', ['nodes' => $folders])
-                        @foreach (array_unique(array_merge($errors->get('folders'), ...array_values($errors->get('folders.*')))) as $message)
+                        <p class="field-hint folder-picker-hint">Selecting a parent includes its subfolders. Use the pencil to change a destination. Preflight confirms the exact paths.</p>
+                        <div class="folder-search" data-folder-search-controls hidden>
+                            <label class="visually-hidden" for="folder-search">Find a source folder</label>
+                            <input id="folder-search" type="search" data-folder-search placeholder="Find a folder…" autocomplete="off">
+                            <button class="button button-secondary" type="button" data-folder-search-clear hidden>Clear search</button>
+                        </div>
+                        <p class="field-hint folder-search-results" data-folder-search-results role="status" hidden></p>
+                        <div class="folder-checklist" role="region" aria-label="Source folder checklist" tabindex="0">
+                            @include('source-folder-tree', ['nodes' => $folders])
+                        </div>
+                        @foreach ($folderErrors as $message)
                             <p class="field-error" role="alert">{{ $message }}</p>
                         @endforeach
-                    </fieldset>
-                    <fieldset class="form-field folder-options">
-                        <legend>Copy controls</legend>
+                    </x-migration-panel-section>
+                    <x-migration-panel-section title="Copy controls" id="setup-copy-controls" :open="$copyControlsOpen">
                         <p class="field-hint">Dates use the message’s IMAP internal date. Both dates are inclusive; leave either blank for no limit.</p>
                         <label for="date-from">From date</label>
                         <input id="date-from" type="date" name="date_from" value="{{ old('date_from', $scope['date_from'] ?? '') }}">
@@ -275,11 +300,11 @@
                             <p class="field-hint">Gmail exposes labels as IMAP folders. The second option skips a message after it was copied from an earlier selected label; the destination will not retain every label for that message.</p>
                             @error('gmail_labels')<p class="field-error" role="alert">{{ $message }}</p>@enderror
                         @endif
-                    </fieldset>
-                    <p>Review the connected source mailbox, destination, and selected folders before starting. Your approval applies to this connection; reconnecting requires a new review.</p>
+                    </x-migration-panel-section>
+                    <p class="field-hint">Review the connected source mailbox, destination, and selected folders before starting. Your approval applies to this connection; reconnecting requires a new review.</p>
                     <div class="form-actions"><button type="submit">{{ $preflightRequired ? 'Run preflight' : 'Start migration' }}</button></div>
                 </form>
-            @endif
+            @endunless
         @else
             <p>{{ match ($job->status) {
                 'test_requested' => 'Queued',
@@ -324,8 +349,8 @@
             @endif
         @endif
     </section>
-    <section class="operator-card form-card" aria-labelledby="connection-checks-heading">
-        <h2 id="connection-checks-heading">IMAP connection checks</h2>
+    <x-migration-panel-section title="IMAP connection checks" class="migration-detail-history">
+        <x-slot:summary>{{ $connectionEvents->count() }} recent</x-slot:summary>
         <p class="field-hint">Recent invitation connection attempts. Only the server, connection type and safe result are saved; passwords and server responses are never shown here.</p>
         @forelse ($connectionEvents as $event)
             <div class="connection-check">
@@ -336,12 +361,13 @@
         @empty
             <p>No IMAP connection checks have been recorded yet.</p>
         @endforelse
-    </section>
-    <section class="operator-card form-card attempt-history" data-attempt-history aria-labelledby="attempt-heading">
-            <h2 id="attempt-heading">Attempt history</h2>
+    </x-migration-panel-section>
+    <div class="migration-detail-history" data-attempt-history>
+        <x-migration-panel-section title="Attempt history">
+            <x-slot:summary>{{ $attempts->count() }} recorded</x-slot:summary>
             @forelse ($attempts as $attempt)
                 @php($attemptScope = \App\Support\TestJobScope::decode($attempt->scope))
-                <article>
+                <article class="migration-history-entry">
                     <p><strong>{{ $attempt->kind === 'preflight' ? 'Preflight: ' : '' }}{{ ucfirst($attempt->status) }}</strong> · Started {{ $attempt->started_at }} UTC</p>
                     @if (in_array($attempt->status, ['running', 'pausing', 'cancelling'], true) && $attempt->phase)
                         <p>Current step: {{ ['login' => 'Checking connections', 'preview' => 'Previewing migration', 'copy' => 'Copying messages', 'rerun' => 'Verifying migration'][$attempt->phase] ?? 'Working' }}</p>
@@ -365,8 +391,9 @@
             @empty
                 <p class="field-hint">Checks and transfer attempts will appear here once started.</p>
             @endforelse
-    </section>
-    <details class="technical-details"><summary>Migration reference</summary><code class="request-id">{{ $job->id }}</code></details>
+        </x-migration-panel-section>
+    </div>
+    <code class="request-id">{{ $job->id }}</code>
 </div>
 <script src="/operator-destination.js" defer></script>
 <script src="/source-folder-picker.js" defer></script>

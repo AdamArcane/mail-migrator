@@ -64,7 +64,7 @@ final class OperatorWorkspaceTest extends TestCase
             $job = TestInvitation::issue('manual', true, 'Stage review');
             DB::table('migration_requests')->where('id', $job['id'])->update(['status' => $status]);
             $response = $this->get('/operator/requests/'.$job['id'], $this->signInOperator())->assertOk()
-                ->assertSee('aria-label="Breadcrumb"', false)->assertSee('Migration reference');
+                ->assertSee('aria-label="Breadcrumb"', false)->assertSee($job['id']);
             $document = new \DOMDocument();
             @$document->loadHTML($response->getContent());
             $current = (new \DOMXPath($document))->query('//ol[@data-migration-stages]/li[@aria-current="step"]');

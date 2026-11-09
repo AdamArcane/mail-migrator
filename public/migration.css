@@ -89,8 +89,6 @@ button:disabled { opacity: .55; cursor: default; }
 .folder-options input[type="checkbox"] { width: auto; margin: 0; }
 .source-folder-tree { list-style: none; padding: 0; margin: 0; }
 .source-folder-tree .source-folder-tree { border-inline-start: 1px solid #dde1e8; margin-inline-start: 8px; padding-inline-start: clamp(6px, 2vw, 16px); }
-.source-folder-tree .folder-group { display: block; font-weight: 650; padding-block: 4px; }
-.source-folder-tree label { overflow-wrap: anywhere; }
 .field-hint, .field-error { margin: 4px 0; }
 .field-error { color: #852638; }
 .copy-field input { flex: 1 1 15rem; width: auto; min-width: 0; margin: 0; }
@@ -255,6 +253,18 @@ body.workspace-ui { padding: 0; background: var(--canvas); color: var(--ink); fo
 .workspace-ui .form-card form + form { margin-top: 14px; }
 .detail-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 20px; }
 .detail-card-heading h2 { margin: 0; }
+.migration-setup-form { display: grid; gap: 12px; }
+.migration-panel-section { min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.migration-panel-section > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 48px; padding: 12px 16px; border-radius: 10px; cursor: pointer; list-style: none; font-weight: 700; }
+.migration-panel-section > summary::-webkit-details-marker { display: none; }
+.migration-panel-section > summary::before { content: ""; flex: 0 0 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+.migration-panel-section[open] > summary::before { transform: rotate(45deg); }
+.migration-panel-section > summary:hover { background: var(--canvas); }
+.migration-panel-meta { margin-inline-start: auto; color: var(--muted); font-size: .8125rem; font-weight: 600; }
+.migration-panel-content { padding: 4px 16px 16px; overflow-wrap: anywhere; }
+.migration-panel-content > :first-child { margin-top: 0; }
+.migration-panel-content > :last-child { margin-bottom: 0; }
+.migration-detail-history { margin-top: 12px; }
 .migration-title-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .migration-title-row h1 { min-width: 0; overflow-wrap: anywhere; }
 .migration-actions-menu { position: relative; flex: 0 0 auto; width: fit-content; }
@@ -297,9 +307,8 @@ body.workspace-ui { padding: 0; background: var(--canvas); color: var(--ink); fo
 .danger-zone p { color: #6d5460; font-size: .875rem; }
 .workspace-ui .button-danger { background: white; border: 1px solid #c7919d; color: #8b2940; }
 .workspace-ui .button-danger:hover { background: #fcf0f2; }
-.attempt-history { margin-top: 24px; }
-.attempt-history article { border-top: 1px solid var(--line); padding: 12px 0; font-size: .875rem; overflow-wrap: anywhere; }
-.attempt-history article p { margin: 7px 0; }
+.migration-history-entry { border-top: 1px solid var(--line); padding: 12px 0; font-size: .875rem; overflow-wrap: anywhere; }
+.migration-history-entry p { margin: 7px 0; }
 .technical-details { margin: 20px 0; color: var(--muted); font-size: 12px; }
 .technical-details summary { cursor: pointer; margin-bottom: 8px; }
 .recipient-ui { background: var(--canvas); color: var(--ink); padding: clamp(16px, 5vw, 60px) 16px 24px; }
@@ -354,19 +363,47 @@ body.workspace-ui { padding: 0; background: var(--canvas); color: var(--ink); fo
 }
 
 /* Hierarchical source folder controls */
-.folder-row { display: flex; align-items: center; gap: 4px; }
-.folder-row label { flex: 1; min-width: 0; margin: 0; }
-.workspace-ui .folder-toggle { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 32px; min-height: 32px; padding: 0; background: transparent; color: var(--ink); border: 1px solid transparent; font-size: 18px; }
-.workspace-ui .folder-toggle:hover { background: #f2edf0; border-color: var(--line); }
-.folder-toggle-spacer { flex: 0 0 32px; }
-.folder-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 8px; }
-.workspace-ui .folder-toolbar button { padding: 6px 12px; }
+.folder-root { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); }
+.folder-root summary { cursor: pointer; font-size: .875rem; font-weight: 650; }
+.folder-root summary span { margin-inline-start: 6px; color: var(--muted); font-weight: 400; }
+.folder-root input, .folder-destination input { border: 1px solid #c8ced9; border-radius: 8px; }
+.folder-root input { margin-top: 8px; }
+.folder-toolbar, .folder-bulk-actions, .folder-editor-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.folder-toolbar { gap: 8px 12px; margin-bottom: 6px; }
+.folder-selection-count { font-size: .875rem; font-weight: 650; }
+.folder-toolbar > a { margin-inline-start: auto; font-size: .8125rem; }
+.workspace-ui .folder-bulk-actions button, .workspace-ui .folder-editor-actions button { padding: 4px 9px; font-size: .8125rem; }
+.folder-picker-hint { margin-bottom: 10px; }
+.folder-search:not([hidden]) { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.folder-search input { flex: 1; min-width: 0; margin: 0; border: 1px solid #c8ced9; border-radius: 8px; font-size: .875rem; }
+.folder-search [hidden] { display: none; }
+.folder-search-results { margin-bottom: 8px; }
+.folder-checklist { max-height: min(55vh, 32rem); overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 8px; }
+.folder-row { display: flex; align-items: center; gap: 6px; min-height: 37px; border-radius: 6px; padding-inline-end: 4px; }
+.folder-row:hover, .folder-row:focus-within { background: var(--canvas); }
+.folder-route { display: flex; align-items: baseline; flex-wrap: wrap; flex: 1; min-width: 0; gap: 0 7px; }
+.folder-row label { display: inline-flex; align-items: baseline; min-width: 0; gap: 8px; margin: 0; padding: 5px 0; font-size: .875rem; font-weight: 600; overflow-wrap: anywhere; }
+.folder-row input[type="checkbox"] { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; align-self: center; }
+.folder-route-target { display: inline-flex; align-items: baseline; min-width: 0; gap: 4px; color: #4e3c46; font-size: .8125rem; overflow-wrap: anywhere; }
+.folder-route-target svg { align-self: center; }
+.workspace-ui .folder-toggle, .workspace-ui .folder-map-button { display: inline-grid; place-items: center; flex: 0 0 30px; min-height: 32px; padding: 0; background: transparent; color: var(--muted); border: 1px solid transparent; }
+.workspace-ui .folder-map-button { margin-inline-start: auto; }
+.workspace-ui .folder-toggle:hover, .workspace-ui .folder-map-button:hover, .workspace-ui .folder-map-button[aria-expanded="true"] { background: #f2edf0; border-color: var(--line); color: var(--brand); }
+.folder-toggle-spacer { flex: 0 0 30px; }
 .source-folder-tree[hidden] { display: none; }
-.folder-destination { margin: 0 0 8px 36px; overflow-wrap: anywhere; }
-.folder-destination summary { cursor: pointer; font-size: .875rem; }
-.folder-destination [data-folder-target] { font-weight: 650; }
+.folder-row [hidden] { display: none; }
+.folder-destination, .folder-mapping-warning { margin: 4px 4px 8px 36px; }
+.folder-destination { padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); overflow-wrap: anywhere; }
+.folder-destination label { margin: 0; font-size: .875rem; }
+.folder-editor-actions { justify-content: flex-end; margin-top: 8px; }
+.folder-mapping-warning { font-size: .8125rem; }
 .preflight-folder-plan td { overflow-wrap: anywhere; }
-.folder-row .folder-group { padding: 0; }
+@media (max-width: 700px) {
+    .folder-checklist { max-height: none; }
+    .folder-toolbar > a { margin-inline-start: 0; }
+    .workspace-ui .folder-toggle, .workspace-ui .folder-map-button { flex-basis: 40px; min-height: 44px; }
+    .folder-toggle-spacer { flex-basis: 40px; }
+}
 @media (max-width: 700px) { .workspace-ui .folder-toggle { flex-basis: 44px; min-height: 44px; } .folder-toggle-spacer { flex-basis: 44px; } }
 
 .workspace-ui input[type="checkbox"], .recipient-ui input[type="checkbox"] { accent-color: var(--brand); }

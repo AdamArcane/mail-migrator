@@ -481,15 +481,22 @@ final class ClientMigrationTest extends TestCase
             ], [$this->mailbox($archive), $this->mailbox('[Gmail]/All Mail')]);
         $this->app->instance(GoogleImapFolders::class, $imap);
         $this->guestOperator()->get($setup)->assertRedirect('/operator/login');
-        $this->get($setup, $this->signInOperator())->assertOk()->assertSee('All Mail')->assertSee('value="'.$path.'"', false)
+        $setupPage = $this->get($setup, $this->signInOperator())->assertOk()->assertSee('All Mail')->assertSee('value="'.$path.'"', false)
             ->assertSeeInOrder(['folder-group">Projects</span>', '<ul class="source-folder-tree"', 'value="'.$path.'"'], false)
             ->assertDontSee('value="Projects"', false)->assertDontSee('Arcane-IMAP-Test')
             ->assertDontSee('Exclude selected folders');
+        $document = new \DOMDocument();
+        @$document->loadHTML($setupPage->getContent());
+        $xpath = new \DOMXPath($document);
+        $this->assertCount(1, $xpath->query('//details[@id="setup-mailboxes" and @open]'));
+        $this->assertCount(2, $xpath->query('//details[(@id="setup-folders" or @id="setup-copy-controls") and not(@open)]'));
+        $this->assertCount(2, $xpath->query('//details[@id="setup-folders"]//input[@name="folders[]" and @checked]'));
+        $setupPage->assertSee('2 folders to migrate')->assertSee('name="folder_overrides" value="[]"', false);
         $this->post($setup.'/start', [
             'destination' => 'destination@example.com', 'folders' => ['Projects'],
         ] + $this->review($job->id), $this->signInOperator())->assertSessionHasErrors('folders.0');
         $this->get($setup.'?refresh_folders=1', $this->signInOperator())->assertOk()->assertSee('value="'.$archive.'"', false)
-            ->assertDontSee('value="'.$path.'"', false);
+            ->assertDontSee('value="'.$path.'"', false)->assertSee('0 folders to migrate');
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'awaiting_start']);
         $this->post($setup.'/start', [
             'destination' => 'destination@example.com', 'folders' => [$archive],

@@ -76,6 +76,10 @@
         <path d="M4 12l16 0" />
         <path d="M4 18l16 0" />
     </symbol>
+    <symbol id="tabler-pencil" viewBox="0 0 24 24">
+        <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+        <path d="M13.5 6.5l4 4" />
+    </symbol>
     <symbol id="tabler-player-pause" viewBox="0 0 24 24">
         <path d="M6 6a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -12" />
         <path d="M14 6a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -12" />
