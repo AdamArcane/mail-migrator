@@ -478,12 +478,13 @@ final class ClientMigrationTest extends TestCase
                 $this->mailbox('[Gmail]/All Mail'),
                 $this->mailbox('Projects', false),
                 $this->mailbox($path),
-            ], [$this->mailbox($archive)]);
+            ], [$this->mailbox($archive), $this->mailbox('[Gmail]/All Mail')]);
         $this->app->instance(GoogleImapFolders::class, $imap);
         $this->guestOperator()->get($setup)->assertRedirect('/operator/login');
         $this->get($setup, $this->signInOperator())->assertOk()->assertSee('All Mail')->assertSee('value="'.$path.'"', false)
             ->assertSeeInOrder(['folder-group">Projects</span>', '<ul class="source-folder-tree"', 'value="'.$path.'"'], false)
-            ->assertDontSee('value="Projects"', false)->assertDontSee('Arcane-IMAP-Test');
+            ->assertDontSee('value="Projects"', false)->assertDontSee('Arcane-IMAP-Test')
+            ->assertDontSee('Exclude selected folders');
         $this->post($setup.'/start', [
             'destination' => 'destination@example.com', 'folders' => ['Projects'],
         ] + $this->review($job->id), $this->signInOperator())->assertSessionHasErrors('folders.0');
@@ -492,9 +493,18 @@ final class ClientMigrationTest extends TestCase
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'awaiting_start']);
         $this->post($setup.'/start', [
             'destination' => 'destination@example.com', 'folders' => [$archive],
+            'date_from' => '2024-01-01', 'date_through' => '2024-01-31',
+            'folder_mapping' => $archive.'=Imported Archive',
+            'gmail_labels' => 'skip_duplicates',
         ] + $this->review($job->id), $this->signInOperator())->assertStatus(303);
         $scope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
-        $this->assertSame([$archive], json_decode($scope, true, flags: JSON_THROW_ON_ERROR)['folders']);
+        $saved = json_decode($scope, true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame([$archive], $saved['folders']);
+        $this->assertSame([$archive => 'Imported Archive'], $saved['folder_mapping']);
+        $this->assertSame('2024-01-01', $saved['date_from']);
+        $this->assertSame('2024-01-31', $saved['date_through']);
+        $this->assertSame('skip_duplicates', $saved['gmail_labels']);
+        $this->get($setup, $this->signInOperator())->assertOk()->assertSee('Imported Archive')->assertSee('Copy messages once across selected labels');
     }
 
     public function test_google_imap_discovery_keeps_paths_delimiters_and_selectability(): void

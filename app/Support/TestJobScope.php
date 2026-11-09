@@ -41,6 +41,7 @@ final class TestJobScope
             && $destinationApproved
             && $scope['folders'] !== []
             && count($scope['folders']) <= SourceFolders::MAX_SELECTION
-            && array_all($scope['folders'], fn ($folder) => is_string($folder) && SourceFolders::validName($folder));
+            && array_all($scope['folders'], fn ($folder) => is_string($folder) && SourceFolders::validName($folder))
+            && CopyControls::valid($scope);
     }
 }

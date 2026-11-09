@@ -53,9 +53,9 @@ def execute(run, request):
         raise ValueError('Invalid transfer arguments.')
     # Reject executable hooks and all flags outside the application's transfer contract.
     valued = {'--host1', '--host2', '--port1', '--port2', '--user1', '--user2', '--passfile1', '--passfile2',
-              '--oauthaccesstoken1', '--sslargs1', '--sslargs2', '--exitwhenover'}
+              '--oauthaccesstoken1', '--sslargs1', '--sslargs2', '--exitwhenover', '--f1f2', '--search'}
     flags = {'--ssl1', '--ssl2', '--tls1', '--noautomap', '--noexpunge1', '--noexpunge2', '--noresyncflags',
-             '--nolog', '--noreleasecheck', '--nosslcheck', '--justlogin', '--dry'}
+             '--nolog', '--noreleasecheck', '--nosslcheck', '--justlogin', '--dry', '--skipcrossduplicates'}
     index = 0
     while index < len(arguments):
         value = arguments[index]

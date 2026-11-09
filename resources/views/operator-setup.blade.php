@@ -28,6 +28,7 @@
             <div class="scope-summary">
                 <p><strong>Migration destination:</strong> {{ $scope['destination'] }} · {{ $scope['destination_host'] }}</p>
                 <p><strong>Saved folders:</strong> {{ implode(', ', array_map(\App\Support\SourceFolders::displayName(...), $scope['folders'])) }}</p>
+                @include('copy-controls-summary', ['copyScope' => $scope])
             </div>
         @endif
         @if ($job->status === 'cancel_requested')
@@ -92,6 +93,7 @@
             <p>The original destination and folders are saved. Already-copied messages will be checked and skipped.</p>
             <p><strong>Destination:</strong> {{ $retryScope['destination'] }} · {{ $retryScope['destination_host'] }}</p>
             <p><strong>Folders:</strong> {{ implode(', ', array_map(\App\Support\SourceFolders::displayName(...), $retryScope['folders'])) }}</p>
+            @include('copy-controls-summary', ['copyScope' => $retryScope])
             <form method="post" action="{{ route('operator.start', ['id' => $job->id], false) }}">
                 @csrf
                 <input type="hidden" name="source_review_token" value="{{ $sourceReviewToken }}">
@@ -169,7 +171,7 @@
                     </fieldset>
                     <fieldset class="form-field folder-options" data-folder-picker>
                         <legend>Source folders</legend>
-                        <p class="field-hint">Choose up to {{ \App\Support\SourceFolders::MAX_SELECTION }} folders. Selecting or clearing a parent applies to all its subfolders, including collapsed folders. You can adjust individual folders afterward.</p>
+                        <p class="field-hint">Choose up to {{ \App\Support\SourceFolders::MAX_SELECTION }} folders. Leave any folder unchecked to exclude it. Selecting or clearing a parent applies to all its subfolders, including collapsed folders. You can adjust individual folders afterward.</p>
                         <div class="folder-toolbar" role="group" aria-label="Folder selection">
                             <button class="button button-secondary" type="button" data-folder-action="all">Select all</button>
                             <button class="button button-secondary" type="button" data-folder-action="none">None</button>
@@ -180,6 +182,29 @@
                         @foreach (array_unique(array_merge($errors->get('folders'), ...array_values($errors->get('folders.*')))) as $message)
                             <p class="field-error" role="alert">{{ $message }}</p>
                         @endforeach
+                    </fieldset>
+                    <fieldset class="form-field folder-options">
+                        <legend>Copy controls</legend>
+                        <p class="field-hint">Dates use the message’s IMAP internal date. Both dates are inclusive; leave either blank for no limit.</p>
+                        <label for="date-from">From date</label>
+                        <input id="date-from" type="date" name="date_from" value="{{ old('date_from', $scope['date_from'] ?? '') }}">
+                        @error('date_from')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                        <label for="date-through">Through date</label>
+                        <input id="date-through" type="date" name="date_through" value="{{ old('date_through', $scope['date_through'] ?? '') }}">
+                        @error('date_through')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                        <label for="folder-mapping">Folder mapping</label>
+                        <textarea id="folder-mapping" name="folder_mapping" rows="3" placeholder="Source folder=Destination folder">{{ old('folder_mapping', implode("\n", array_map(fn ($source, $target) => $source.'='.$target, array_keys($scope['folder_mapping'] ?? []), array_values($scope['folder_mapping'] ?? [])))) }}</textarea>
+                        <p class="field-hint">One exact source=destination pair per line. Unmapped folders keep their source name. Destination names must be unique.</p>
+                        @error('folder_mapping')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                        @if (($job->source_provider ?? 'google') === 'google')
+                            <label for="gmail-labels">Gmail labels</label>
+                            <select id="gmail-labels" name="gmail_labels">
+                                <option value="folders" @selected(old('gmail_labels', $scope['gmail_labels'] ?? 'folders') === 'folders')>Copy each selected label as a folder</option>
+                                <option value="skip_duplicates" @selected(old('gmail_labels', $scope['gmail_labels'] ?? 'folders') === 'skip_duplicates')>Copy messages once across selected labels</option>
+                            </select>
+                            <p class="field-hint">Gmail exposes labels as IMAP folders. The second option skips a message after it was copied from an earlier selected label; the destination will not retain every label for that message.</p>
+                            @error('gmail_labels')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                        @endif
                     </fieldset>
                     <p>Review the connected source mailbox, destination, and selected folders before starting. Your approval applies to this connection; reconnecting requires a new review.</p>
                     <div class="form-actions"><button type="submit">{{ $preflightRequired ? 'Run preflight' : 'Start migration' }}</button></div>

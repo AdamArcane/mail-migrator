@@ -3,6 +3,7 @@
 namespace App\Http;
 
 use App\Support\GoogleImapFolders;
+use App\Support\CopyControls;
 use App\Support\MigrationDestination;
 use App\Support\SourceFolders;
 use App\Support\SourceMailbox;
@@ -229,6 +230,11 @@ final class OperatorController
                 'destination' => ($retryScope['managed_destination'] ?? false) ? ($account ? 'saved:'.$account->id : 'new') : $retryScope['destination'],
                 'host' => $retryScope['destination_host'], 'login' => $retryScope['destination'],
                 'save_destination' => false,
+                'date_from' => $retryScope['date_from'] ?? null,
+                'date_through' => $retryScope['date_through'] ?? null,
+                'folder_mapping' => implode("\n", array_map(fn ($source, $target) => $source.'='.$target,
+                    array_keys($retryScope['folder_mapping'] ?? []), array_values($retryScope['folder_mapping'] ?? []))),
+                'gmail_labels' => $retryScope['gmail_labels'] ?? 'folders',
             ]);
         }
 
@@ -245,13 +251,22 @@ final class OperatorController
                     $fail('Choose a selectable folder from the connected mailbox.');
                 }
             }],
+            'date_from' => ['nullable', 'string', 'max:10'],
+            'date_through' => ['nullable', 'string', 'max:10'],
+            'folder_mapping' => ['nullable', 'string', 'max:32768'],
+            'gmail_labels' => ['nullable', 'string'],
         ] + $destinationRules);
+        $controls = array_filter(
+            CopyControls::fromInput($input, $input['folders'], ($connection->source_provider ?? 'google') === 'google'),
+            fn ($value) => $value !== null && $value !== [] && $value !== 'folders',
+        );
         $account = $saved->get($input['destination']);
         $managed = $adding || $account !== null;
         $scope = SourceConnection::scope($connection) + [
             'destination' => $adding ? $input['login'] : ($account->login ?? $input['destination']),
             'destination_host' => $adding ? strtolower($input['host']) : ($account->host ?? $destinations[$input['destination']]),
             'folders' => $input['folders'],
+            ...$controls,
         ];
         if (($scope['source_host'] ?? null) === $scope['destination_host']
             && (SourceConnection::isImap($connection) ? $scope['destination'] === $scope['source']

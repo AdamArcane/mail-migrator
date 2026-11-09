@@ -56,10 +56,18 @@ else
     if [[ "$expected_source" != null ]]; then source_user=$expected_source; fi
 fi
 folder_args=()
-for folder in "${folders[@]}"; do
-    [[ -n "$folder" && ! "$folder" =~ [[:cntrl:]] ]]
-    folder_args+=("--folder=$folder")
-done
+if [[ "$scope" != null ]]; then
+    mapfile -d '' -t copy_controls < <(python3 worker/copy-controls.py <<< "$scope")
+    [[ "${#copy_controls[@]}" -ge 2 && "${copy_controls[0]}" =~ ^[0-9]+$ ]]
+    selected_folder_count=${copy_controls[0]}
+    folder_args=("${copy_controls[@]:1}")
+else
+    for folder in "${folders[@]}"; do
+        [[ -n "$folder" && ! "$folder" =~ [[:cntrl:]] ]]
+        folder_args+=("--folder=$folder")
+    done
+    selected_folder_count=${#folders[@]}
+fi
 source worker/source-connection
 configure_source_connection
 if [[ "$managed" == true ]]; then
@@ -202,7 +210,7 @@ run_phase() {
     fi
     if [[ "$phase" != login ]]; then
         grep -E '^(Folders synced +: [0-9]+/[0-9]+ synced|Messages (transferred|skipped|deleted on host[12]|found duplicate on host[12]|found in host[12] not in host[12]) +: [0-9]+|Final difference host2 - host1 +: [-0-9]+ messages)' "$logfile"
-        if ! grep -Eq "^Folders synced +: ${#folders[@]}/${#folders[@]} synced" "$logfile"; then
+        if ! grep -Eq "^Folders synced +: ${selected_folder_count}/${selected_folder_count} synced" "$logfile"; then
             if [[ "$phase" == preview ]] && grep -Eq '^Folders synced +: [0-9]+/[0-9]+ synced' "$logfile"; then
                 failure=folder_missing
             fi
@@ -218,9 +226,14 @@ skipped=$(sed -nE 's/^Messages skipped +: ([0-9]+)[[:space:]]*$/\1/p' "$run/copy
 rerun_copied=$(sed -nE 's/^Messages transferred +: ([0-9]+)[[:space:]]*$/\1/p' "$run/rerun.log")
 [[ "$copied" =~ ^[0-9]{1,9}$ && "$skipped" =~ ^[0-9]{1,9}$ && "$rerun_copied" =~ ^[0-9]{1,9}$ ]]
 counts=(--copied="$copied" --skipped="$skipped" --rerun-copied="$rerun_copied")
+verify_matching_counts=true
+if [[ " ${folder_args[*]} " == *" --skipcrossduplicates "* ]]; then
+    verify_matching_counts=false
+fi
 if [[ "$rerun_copied" != 0 ]] \
-    || ! grep -Eq '^Messages found in host1 not in host2 +: 0 messages' "$run/rerun.log" \
-    || ! grep -Eq '^Final difference host2 - host1 +: 0 messages' "$run/rerun.log"; then
+    || { [[ "$verify_matching_counts" == true ]] &&
+        { ! grep -Eq '^Messages found in host1 not in host2 +: 0 messages' "$run/rerun.log" \
+          || ! grep -Eq '^Final difference host2 - host1 +: 0 messages' "$run/rerun.log"; }; }; then
     artisan failed --reason=verification_failed "${counts[@]}" </dev/null
     claimed=false
     echo 'Rerun did not verify a duplicate-free copy.' >&2
@@ -228,7 +241,11 @@ if [[ "$rerun_copied" != 0 ]] \
 fi
 artisan succeeded "${counts[@]}" </dev/null
 claimed=false
-echo 'Rerun verified: no new copies and matching folder counts.'
+if [[ "$verify_matching_counts" == true ]]; then
+    echo 'Rerun verified: no new copies and matching folder counts.'
+else
+    echo 'Rerun verified: no new copies across selected Gmail labels.'
+fi
 if [[ -n "$s" ]]; then
     rm -f -- "$s/source.oauth-token" "$s/source.expires-at"
     rmdir -- "$s"
