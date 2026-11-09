@@ -42,6 +42,9 @@ final class TestJobScope
             && $scope['folders'] !== []
             && count($scope['folders']) <= SourceFolders::MAX_SELECTION
             && array_all($scope['folders'], fn ($folder) => is_string($folder) && SourceFolders::validName($folder))
-            && CopyControls::valid($scope);
+            && CopyControls::valid($scope)
+            && (! array_key_exists('folder_tree', $scope) || FolderPlan::validEditor($scope['folder_tree'], $scope['folders']))
+            && (! array_key_exists('resolved_folder_plan', $scope)
+                || (isset($scope['folder_tree']) && FolderPlan::validResolved($scope['resolved_folder_plan'], $scope['folders'])));
     }
 }

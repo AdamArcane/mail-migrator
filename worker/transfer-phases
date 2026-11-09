@@ -1,11 +1,23 @@
 #!/usr/bin/env bash
 # Sourced by run-test. Helpers operate only on its private run directory.
 run_transfer_phases() {
-    run_phase login --justlogin
-    run_phase preview --dry
+    if [[ "${use_folder_plan:-false}" == true ]]; then
+        run_phase login --dry --justfolderlists || return 1
+        resolve_folder_plan || return 1
+    else
+        run_phase login --justlogin || return 1
+    fi
+    run_phase preview --dry || return 1
     grep -Eq '^Messages transferred +: 0[[:space:]]+\(could be [0-9]+ without --dry mode\)' "$run/preview.log" || return 1
+    if [[ "${use_folder_plan:-false}" == true ]]; then
+        confirm_folder_plan || return 1
+    fi
     if [[ "${ARCANE_CLAIM_ACTION:-claim-google}" == claim-preflight-google ]]; then
-        artisan preflight-succeeded </dev/null || return 1
+        if [[ "${use_folder_plan:-false}" == true ]]; then
+            artisan preflight-succeeded --folder-plan < "$run/checked-folder-plan.json" || return 1
+        else
+            artisan preflight-succeeded </dev/null || return 1
+        fi
         claimed=false
         echo 'Preflight complete. No messages copied; operator approval is required.'
         return 0

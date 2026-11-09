@@ -7,17 +7,18 @@
     <link rel="stylesheet" href="/migration.css">
 </head>
 <body class="operator-ui workspace-ui">
+@include('icons.tabler-sprite')
 <a class="skip-link" href="#workspace-content">Skip to content</a>
 <aside class="workspace-sidebar">
     <a class="product-brand" href="{{ route('operator.overview', absolute: false) }}"><span class="brand-mark" aria-hidden="true">A</span><span><strong>Arcane</strong><span>Mail Migrator</span></span></a>
     <button class="navigation-toggle" type="button" aria-expanded="false" aria-controls="workspace-navigation" aria-label="Open navigation">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg><span>Menu</span>
+        <x-tabler-icon name="menu-2" :size="22" /><span>Menu</span>
     </button>
     <nav id="workspace-navigation" class="workspace-navigation" aria-label="Main navigation">
-            @foreach ([['operator.overview', 'Overview', 'overview'], ['operator.index', 'Migrations', 'migrations'], ['operator.destinations', 'Destinations', 'destinations'], ['admin.settings', 'Settings', 'settings']] as [$route, $label, $section])
+            @foreach ([['operator.overview', 'Overview', 'overview', 'dashboard'], ['operator.index', 'Migrations', 'migrations', 'arrows-exchange'], ['operator.destinations', 'Destinations', 'destinations', 'inbox'], ['admin.settings', 'Settings', 'settings', 'settings']] as [$route, $label, $section, $icon])
                 @continue($section === 'settings' && auth()->user()?->role !== 'admin')
                 @php($selected = match ($section) { 'overview' => request()->routeIs('operator.overview'), 'destinations' => request()->routeIs('operator.destinations*'), 'settings' => request()->routeIs('admin.*'), default => request()->routeIs('operator.*') && !request()->routeIs('operator.overview', 'operator.destinations*') })
-                <a href="{{ route($route, absolute: false) }}" @if($selected) aria-current="page" @endif><span class="nav-symbol" aria-hidden="true">{{ ['overview' => '◫', 'migrations' => '⇄', 'destinations' => '▣', 'settings' => '⚙'][$section] }}</span>{{ $label }}</a>
+                <a href="{{ route($route, absolute: false) }}" @if($selected) aria-current="page" @endif><x-tabler-icon :name="$icon" :size="20" />{{ $label }}</a>
             @endforeach
     </nav>
     <div class="workspace-footer">@auth<p>{{ auth()->user()->email }} · {{ auth()->user()->role }}</p><form method="post" action="{{ route('logout', absolute: false) }}">@csrf<button type="submit">Sign out</button></form>@endauth Self-hosted workspace @unless(app()->environment('production'))<span class="environment-label">{{ ucfirst(app()->environment()) }}</span>@endunless</div>

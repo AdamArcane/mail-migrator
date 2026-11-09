@@ -5,7 +5,7 @@
         <p class="field-hint">Send this link to the recipient.</p>
         <div class="copy-field">
             <input id="invite-url" type="url" readonly value="{{ $invite }}">
-            <button type="button" data-copy="invite-url">Copy direct URL</button>
+            <button class="icon-label" type="button" data-copy="invite-url"><x-tabler-icon name="copy" />Copy direct URL</button>
         </div>
     </div>
     <div class="form-field">
@@ -13,7 +13,7 @@
         <p class="field-hint">Use this link in a portal iframe block, including SuiteDash.</p>
         <div class="copy-field">
             <input id="embed-url" type="url" readonly value="{{ $embed }}">
-            <button type="button" data-copy="embed-url">Copy iframe URL</button>
+            <button class="icon-label" type="button" data-copy="embed-url"><x-tabler-icon name="copy" />Copy iframe URL</button>
         </div>
     </div>
     <p class="field-hint">Both links expire seven days after the invitation was created.</p>

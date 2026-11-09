@@ -5,10 +5,13 @@ import json
 import sys
 
 
-def arguments(scope):
+def arguments(scope, plan=None):
     folders = scope['folders']
-    mapping = scope.get('folder_mapping', {})
+    mapping = ({row['source']: row['target'] for row in plan['paths']}
+               if plan is not None else scope.get('folder_mapping', {}))
     args = []
+    if plan is not None:
+        args.extend(['--sep2', plan['separator']])
     for folder in folders:
         args.append('--folder=' + folder)
         if folder in mapping:
@@ -28,6 +31,10 @@ def arguments(scope):
 
 
 if __name__ == '__main__':
-    folders, args = arguments(json.load(sys.stdin))
+    plan = None
+    if len(sys.argv) == 2:
+        with open(sys.argv[1]) as plan_file:
+            plan = json.load(plan_file)
+    folders, args = arguments(json.load(sys.stdin), plan)
     for item in [str(len(folders)), *args]:
         sys.stdout.buffer.write(item.encode() + b'\0')

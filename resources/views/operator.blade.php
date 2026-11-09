@@ -9,12 +9,12 @@
     </div>
     <div class="form-actions">
         @if ($archivedView)
-            <a class="button button-secondary" href="{{ route('operator.index', absolute: false) }}">View current migrations</a>
+            <a class="button button-secondary icon-label" href="{{ route('operator.index', absolute: false) }}"><x-tabler-icon name="arrows-exchange" />View current migrations</a>
         @else
-            <a class="button button-secondary" href="{{ route('operator.archived', absolute: false) }}">View archived</a>
+            <a class="button button-secondary icon-label" href="{{ route('operator.archived', absolute: false) }}"><x-tabler-icon name="archive" />View archived</a>
         @endif
         @if ($enabled && ! $archivedView)
-            <a class="button" href="{{ route('operator.new', absolute: false) }}">Create invitation</a>
+            <a class="button icon-label" href="{{ route('operator.new', absolute: false) }}"><x-tabler-icon name="plus" />Create invitation</a>
         @endif
     </div>
 </div>
@@ -24,7 +24,7 @@
         @if (! $archivedView && session('operator_archive_undo_id'))
             <form method="post" action="{{ route('operator.restore', ['id' => session('operator_archive_undo_id')], false) }}">
                 @csrf
-                <button class="notice-action-link" type="submit" name="undo" value="1" aria-label="Undo migration archive">Undo</button>
+                <button class="notice-action-link icon-label" type="submit" name="undo" value="1" aria-label="Undo migration archive"><x-tabler-icon name="arrow-back-up" :size="16" />Undo</button>
             </form>
         @endif
     </div>
@@ -32,7 +32,7 @@
 <form class="list-filters operator-card" method="get" action="{{ route($archivedView ? 'operator.archived' : 'operator.index', absolute: false) }}" role="search">
     <div><label for="migration-search">Search migrations</label><input id="migration-search" name="q" type="search" maxlength="120" value="{{ request('q') }}" placeholder="Name or connected mailbox"></div>
     <div><label for="migration-filter">Status</label><select id="migration-filter" name="status"><option value="">All statuses</option>@foreach (\App\Support\MigrationPresentation::FILTERS as $value => $label)<option value="{{ $value }}" @selected(request('status') === $value)>{{ $label }}</option>@endforeach</select></div>
-    <button type="submit">Apply filters</button><a href="{{ route($archivedView ? 'operator.archived' : 'operator.index', absolute: false) }}">Reset</a>
+    <button class="icon-label" type="submit"><x-tabler-icon name="filter" />Apply filters</button><a href="{{ route($archivedView ? 'operator.archived' : 'operator.index', absolute: false) }}">Reset</a>
 </form>
 <div id="operator-results">
 <section class="operator-card" aria-labelledby="requests-heading">
@@ -58,7 +58,7 @@
                 @if (! $archivedView && $enabled && $active && $job->status === 'awaiting_start' && $fresh)
                     <a class="button" href="{{ route('operator.setup', ['id' => $job->id], false) }}">Set up migration</a>
                 @else
-                    <span class="status-pill status-pill--{{ $tone }}">{{ $label }}</span>
+                    <x-migration-status-pill :tone="$tone" :label="$label" />
                 @endif
             </td>
             <td role="cell">

@@ -348,7 +348,7 @@ final class ClientMigrationTest extends TestCase
             $this->get('/oauth/google/callback?state='.$params['state'].'&code=fixture')->assertStatus(303);
             $this->get('/operator', $this->signInOperator())->assertSee('Set up migration');
             $this->get($setup, $this->signInOperator())->assertOk()->assertSee('test@example.com')->assertSee('Destination mailbox')
-                ->assertSee('Arcane-IMAP-Test-2')->assertSee('Start migration')->assertDontSee('first-token')->assertDontSee('second-token');
+                ->assertSee('Arcane-IMAP-Test-2')->assertSee('Run preflight')->assertDontSee('first-token')->assertDontSee('second-token');
             $this->artisan('migrator:imap-test', ['id' => $id, '--attempt' => $id, 'action' => 'claim-google'])->assertExitCode(1);
             $this->post($setup.'/start', $this->review($id), $this->signInOperator())->assertSessionHasErrors(['destination', 'folders']);
             $this->post($setup.'/start', ['destination' => 'unapproved@example.com', 'folders' => ['Inbox']] + $this->review($id), $this->signInOperator())

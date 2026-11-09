@@ -11,6 +11,9 @@ final class MigrationPreflight
 
     public static function required(object $job): bool
     {
+        if (isset(TestJobScope::decode($job->test_job_scope)['folder_tree'])) {
+            return true;
+        }
         return (bool) config('migrator.preflight_required', true)
             && $job->google_oauth && ($job->operator_invitation_token !== null || SourceConnection::isImap($job));
     }
@@ -46,21 +49,36 @@ final class MigrationPreflight
             ->where('kind', 'preflight')->where('status', 'succeeded')
             ->where('valid_until', '>', now())->first();
         try {
-            return $check !== null && hash_equals($check->preflight_binding, self::binding($job)) ? $check : null;
+            if ($check === null || ! hash_equals($check->preflight_binding, self::binding($job))) {
+                return null;
+            }
+            $scope = TestJobScope::decode($job->test_job_scope);
+            $plan = TestJobScope::decode($check->scope)['resolved_folder_plan'] ?? null;
+            return ! isset($scope['folder_tree']) || FolderPlan::validResolved($plan, $scope['folders']) ? $check : null;
         } catch (\Throwable) {
             return null;
         }
     }
 
     /** Complete checks without granting copy approval or deleting the grant. */
-    public static function finish(string $id, string $attempt): bool
+    public static function finish(string $id, string $attempt, ?array $plan = null): bool
     {
-        return DB::transaction(function () use ($id, $attempt): bool {
+        return DB::transaction(function () use ($id, $attempt, $plan): bool {
             $check = MigrationAttempt::live($attempt, $id)->where('kind', 'preflight')
                 ->where('phase', 'preview')->whereNotNull('messages_total')->first();
             $job = DB::table('migration_requests')->where('id', $id)->first();
             if ($check === null || $job === null || ! hash_equals($check->preflight_binding, self::binding($job))) {
                 return false;
+            }
+            $scope = TestJobScope::decode($check->scope);
+            if (isset($scope['folder_tree'])) {
+                if (! FolderPlan::validResolved($plan, $scope['folders'])) return false;
+                $previous = $scope['resolved_folder_plan'] ?? null;
+                if ($previous !== null && ($previous['separator'] !== $plan['separator'] || $previous['namespace'] !== $plan['namespace']
+                    || array_column($previous['paths'], 'target') !== array_column($plan['paths'], 'target'))) {
+                    return false;
+                }
+                $scope['resolved_folder_plan'] = $plan;
             }
             $updated = DB::table('migration_requests')->where('id', $id)->where('active_attempt_id', $attempt)
                 ->where('status', 'preflight_running')->update(['status' => 'preflight_ready', 'updated_at' => now()]);
@@ -68,6 +86,7 @@ final class MigrationPreflight
                 return false;
             }
             DB::table('migration_attempts')->where('id', $attempt)->update([
+                'scope' => json_encode($scope, JSON_THROW_ON_ERROR),
                 'status' => 'succeeded', 'finished_at' => now(),
                 'valid_until' => now()->addSeconds(self::VALID_SECONDS)->min(\Illuminate\Support\Carbon::parse($job->expires_at)),
             ]);

@@ -56,7 +56,9 @@ else
     if [[ "$expected_source" != null ]]; then source_user=$expected_source; fi
 fi
 folder_args=()
+use_folder_plan=false
 if [[ "$scope" != null ]]; then
+    use_folder_plan=$(python3 -c 'import json,sys; print(str("folder_tree" in json.load(sys.stdin)).lower())' <<< "$scope")
     mapfile -d '' -t copy_controls < <(python3 worker/copy-controls.py <<< "$scope")
     [[ "${#copy_controls[@]}" -ge 2 && "${copy_controls[0]}" =~ ^[0-9]+$ ]]
     selected_folder_count=${copy_controls[0]}
@@ -218,6 +220,24 @@ run_phase() {
         fi
     fi
 }
+
+resolve_folder_plan() {
+    failure=folder_plan_invalid
+    if [[ "${ARCANE_CLAIM_ACTION:-claim-google}" != claim-preflight-google ]]; then
+        python3 -c 'import json,sys; sys.exit("resolved_folder_plan" not in json.load(sys.stdin))' < "$run/attempt.json" || return 1
+    fi
+    python3 worker/folder-plan.py resolve "$run/login.log" "$run/attempt.json" <<< "$scope" > "$run/folder-plan.json" || return 1
+    python3 worker/copy-controls.py "$run/folder-plan.json" <<< "$scope" > "$run/folder-args" || return 1
+    mapfile -d '' -t copy_controls < "$run/folder-args"
+    [[ "${copy_controls[0]:-}" == "$selected_folder_count" ]] || return 1
+    folder_args=("${copy_controls[@]:1}")
+}
+
+confirm_folder_plan() {
+    failure=folder_plan_invalid
+    python3 worker/folder-plan.py confirm "$run/preview.log" "$run/folder-plan.json" > "$run/checked-folder-plan.json"
+}
+
 source worker/transfer-phases
 run_transfer_phases
 if [[ "${ARCANE_CLAIM_ACTION:-claim-google}" == claim-preflight-google ]]; then exit 0; fi

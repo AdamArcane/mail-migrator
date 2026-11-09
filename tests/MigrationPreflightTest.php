@@ -45,14 +45,14 @@ final class MigrationPreflightTest extends TestCase
         return DB::table('migration_requests')->where('id', $invite['id'])->first();
     }
 
-    private function queue(object $job): void
+    private function queue(object $job, array $folderEditor = []): void
     {
         $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Run preflight');
         $this->post('/operator/requests/'.$job->id.'/start', [
             'source_review_token' => SourceMailbox::reviewToken($job->id, $job),
             'destination' => 'new', 'host' => 'mx.example.com', 'login' => 'destination@example.com',
             'password' => 'password-fixture', 'folders' => ['INBOX'],
-        ], $this->signInOperator())->assertStatus(303);
+        ] + $folderEditor, $this->signInOperator())->assertStatus(303);
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'preflight_requested']);
     }
 
@@ -94,6 +94,27 @@ final class MigrationPreflightTest extends TestCase
         $this->artisan('migrator:imap-test', $this->args($job, 'claim-queued-google', $copy))->assertExitCode(0);
         $this->assertDatabaseHas('migration_attempts', ['id' => $copy, 'kind' => 'copy']);
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'test_running', 'destination_password' => null]);
+    }
+
+    public function test_folder_editor_requires_a_resolved_plan_and_pins_it_to_the_copy_scope(): void
+    {
+        config(['migrator.preflight_required' => false]);
+        $job = $this->job();
+        $this->queue($job, ['destination_root' => 'Imported', 'folder_overrides' => '[]']);
+        $attempt = (string) Str::uuid();
+        $this->artisan('migrator:imap-test', $this->args($job, 'claim-preflight-google', $attempt))->assertSuccessful();
+        $this->artisan('migrator:imap-test', $this->args($job, 'heartbeat', $attempt) + ['--phase' => 'preview'])->assertSuccessful();
+        $this->artisan('migrator:imap-test', $this->args($job, 'progress', $attempt) + ['--total' => '12'])->assertSuccessful();
+        $this->artisan('migrator:imap-test', $this->args($job, 'preflight-succeeded', $attempt))->assertExitCode(1);
+        $plan = ['separator' => '.', 'namespace' => 'INBOX.', 'paths' => [
+            ['source' => 'INBOX', 'target' => 'INBOX.Imported.INBOX', 'exists' => false],
+        ]];
+        $this->assertTrue(MigrationPreflight::finish($job->id, $attempt, $plan));
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()
+            ->assertSee('Resolved destination folders')->assertSee('INBOX.Imported.INBOX')->assertSee('To be created');
+        $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], $this->signInOperator())->assertStatus(303);
+        $this->artisan('migrator:imap-test', $this->args($job, 'claim-queued-google', (string) Str::uuid()))->assertSuccessful();
+        $this->assertSame($plan, MigrationRetry::scope($job->id)['resolved_folder_plan']);
     }
 
     public function test_preflight_worker_cannot_enter_copy_phase_or_report_normal_copy_success(): void

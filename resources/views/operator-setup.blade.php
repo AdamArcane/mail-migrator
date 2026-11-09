@@ -20,7 +20,7 @@
         @php
             [$statusLabel, $statusTone] = \App\Support\MigrationPresentation::status($job);
         @endphp
-        <div class="detail-card-heading"><h2 id="setup-heading">{{ match (true) { str_starts_with($job->status, 'preflight_') => 'Preflight review', in_array($job->status, ['test_requested', 'test_running', 'test_succeeded', 'test_failed', 'pause_requested', 'paused', 'cancel_requested', 'cancelled'], true) => 'Transfer & results', default => 'Migration setup' } }}</h2><span class="status-pill status-pill--{{ $statusTone }}">{{ $statusLabel }}</span></div>
+        <div class="detail-card-heading"><h2 id="setup-heading">{{ match (true) { str_starts_with($job->status, 'preflight_') => 'Preflight review', in_array($job->status, ['test_requested', 'test_running', 'test_succeeded', 'test_failed', 'pause_requested', 'paused', 'cancel_requested', 'cancelled'], true) => 'Transfer & results', default => 'Migration setup' } }}</h2><x-migration-status-pill :tone="$statusTone" :label="$statusLabel" /></div>
         @include('migration-progress')
         @if ($job->archived_at)
             <p class="notice notice-action" role="status">Archived {{ $job->archived_at }} UTC. This migration is read-only. Its status remains {{ $statusLabel }}.</p>
@@ -88,12 +88,33 @@
                 <p><strong>Estimated new messages:</strong> {{ number_format($preflight->messages_total) }}</p>
                 @php
                     $checkedLimits = json_decode($preflight->limits, true, flags: JSON_THROW_ON_ERROR);
+                    $resolvedPlan = \App\Support\TestJobScope::decode($preflight->scope)['resolved_folder_plan'] ?? null;
                 @endphp
                 <p><strong>Transfer cap:</strong> {{ number_format($checkedLimits['max_bytes'] / 1048576, 1) }} MiB</p>
                 <p><strong>Copy runtime cap:</strong> {{ $copyLimits ? number_format($copyLimits['max_seconds'] / 60, 1).' minutes' : 'Reconnect to calculate the current limit' }}</p>
                 <p><strong>Token renewal:</strong> {{ $job->source_provider === 'imap' ? 'Not needed for this password connection' : ($checkedLimits['renewable'] ? 'Available' : 'Unavailable; reconnect the source for longer migrations') }}</p>
                 <p>Checked {{ $preflight->finished_at }} UTC · Valid until {{ $preflight->valid_until }} UTC</p>
                 <p>New mail may change the estimate. Destination storage quota has not been checked.</p>
+                @if ($resolvedPlan)
+                    <details class="preflight-folder-plan" open>
+                        <summary>Resolved destination folders ({{ count($resolvedPlan['paths']) }})</summary>
+                        <p class="field-hint">Existing folders receive the copied messages. The dry run checks paths and estimates message counts. Folder creation and write permissions are checked when copying.</p>
+                        <div class="table-wrap">
+                            <table>
+                                <thead><tr><th scope="col">Source folder</th><th scope="col">Destination folder</th><th scope="col">Destination</th></tr></thead>
+                                <tbody>
+                                    @foreach ($resolvedPlan['paths'] as $path)
+                                        <tr>
+                                            <td>{{ \App\Support\SourceFolders::displayName($path['source']) }}</td>
+                                            <td>{{ \App\Support\SourceFolders::displayName($path['target']) }}</td>
+                                            <td>{{ $path['exists'] ? 'Existing folder' : 'To be created' }}</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
+                @endif
                 @if ($preflightCurrent)
                     <form method="post" action="{{ route('operator.preflight.approve', ['id' => $job->id], false) }}">
                         @csrf
@@ -151,6 +172,22 @@
             @else
                 @php
                     $selectedFolders = old('folders', $scope['folders'] ?? []);
+                    $overrides = $scope['folder_tree']['overrides'] ?? [];
+                    if (! isset($scope['folder_tree'])) {
+                        foreach ($scope['folder_mapping'] ?? [] as $source => $target) {
+                            $overrides[] = ['source' => (string) $source, 'path' => $target, 'exact' => true];
+                        }
+                    }
+                    $oldOverrides = old('folder_overrides');
+                    if (is_string($oldOverrides)) {
+                        $decoded = json_decode($oldOverrides, true, 8);
+                        if (is_array($decoded)) {
+                            $overrides = array_values(array_filter($decoded, fn ($row) => is_array($row)
+                                && is_string($row['source'] ?? null) && is_string($row['path'] ?? null) && is_bool($row['exact'] ?? null)));
+                        }
+                    }
+                    $overridesBySource = array_column($overrides, null, 'source');
+                    $destinationRoot = old('destination_root', $scope['folder_tree']['root'] ?? '');
                     $managedScope = ($scope['managed_destination'] ?? false) === true;
                     $previousAccount = $managedScope ? $savedDestinations->first(
                         fn ($account) => $account->host === $scope['destination_host'] && $account->login === $scope['destination']
@@ -199,6 +236,15 @@
                     </fieldset>
                     <fieldset class="form-field folder-options" data-folder-picker>
                         <legend>Source folders</legend>
+                        <label for="destination-root">Destination root (optional)</label>
+                        <input id="destination-root" name="destination_root" type="text" maxlength="8192" data-destination-root
+                            value="{{ is_string($destinationRoot) ? $destinationRoot : '' }}" placeholder="Imported">
+                        <p class="field-hint">Put all selected folders, including INBOX, under this path. Use / between folder levels. Edit a folder below to override its path relative to this root.</p>
+                        <p class="field-hint">The tree shows proposed paths. Review the server’s exact folder names before approving preflight.</p>
+                        <noscript><p class="field-hint">Enable JavaScript to edit individual folder mappings.</p></noscript>
+                        @error('destination_root')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                        <input type="hidden" name="folder_overrides" value="{{ json_encode($overrides) }}" data-folder-overrides>
+                        @error('folder_overrides')<p class="field-error" role="alert">{{ $message }}</p>@enderror
                         <p class="field-hint">Choose up to {{ \App\Support\SourceFolders::MAX_SELECTION }} folders. Leave any folder unchecked to exclude it. Selecting or clearing a parent applies to all its subfolders, including collapsed folders. You can adjust individual folders afterward.</p>
                         <div class="folder-toolbar" role="group" aria-label="Folder selection">
                             <button class="button button-secondary" type="button" data-folder-action="all">Select all</button>
@@ -220,10 +266,6 @@
                         <label for="date-through">Through date</label>
                         <input id="date-through" type="date" name="date_through" value="{{ old('date_through', $scope['date_through'] ?? '') }}">
                         @error('date_through')<p class="field-error" role="alert">{{ $message }}</p>@enderror
-                        <label for="folder-mapping">Folder mapping</label>
-                        <textarea id="folder-mapping" name="folder_mapping" rows="3" placeholder="Source folder=Destination folder">{{ old('folder_mapping', implode("\n", array_map(fn ($source, $target) => $source.'='.$target, array_keys($scope['folder_mapping'] ?? []), array_values($scope['folder_mapping'] ?? [])))) }}</textarea>
-                        <p class="field-hint">One exact source=destination pair per line. Unmapped folders keep their source name. Destination names must be unique.</p>
-                        @error('folder_mapping')<p class="field-error" role="alert">{{ $message }}</p>@enderror
                         @if (($job->source_provider ?? 'google') === 'google')
                             <label for="gmail-labels">Gmail labels</label>
                             <select id="gmail-labels" name="gmail_labels">

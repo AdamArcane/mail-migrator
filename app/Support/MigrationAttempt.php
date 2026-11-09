@@ -6,15 +6,21 @@ use Illuminate\Support\Facades\DB;
 
 final class MigrationAttempt
 {
-    public static function record(string $id, string $requestId, ?array $limits = null, string $kind = 'copy'): void
+    public static function record(string $id, string $requestId, ?array $limits = null, string $kind = 'copy', ?array $plan = null): void
     {
         $request = DB::table('migration_requests')->where('id', $requestId)->first();
         $limits ??= WorkerLimits::forRequest($request);
         $hardDeadline = now()->addSeconds($limits['max_seconds']);
+        $scope = $request->test_job_scope;
+        if ($plan !== null) {
+            $data = TestJobScope::decode($scope);
+            $data['resolved_folder_plan'] = $plan;
+            $scope = json_encode($data, JSON_THROW_ON_ERROR);
+        }
         DB::table('migration_attempts')->insert([
             'id' => $id, 'request_id' => $requestId, 'kind' => $kind,
             'preflight_binding' => $kind === 'preflight' ? MigrationPreflight::binding($request) : null,
-            'scope' => $request->test_job_scope, 'connection_id' => $request->google_connection_id,
+            'scope' => $scope, 'connection_id' => $request->google_connection_id,
             'limits' => json_encode($limits, JSON_THROW_ON_ERROR),
             'status' => 'running', 'started_at' => now(), 'hard_deadline_at' => $hardDeadline,
             'deadline_at' => now()->addSeconds(min(WorkerLimits::LEASE_SECONDS, $limits['max_seconds'])),

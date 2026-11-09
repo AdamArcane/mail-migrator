@@ -144,7 +144,7 @@ final class OperatorController
             'credentialError' => $credentialError,
             'copyLimits' => $job->archived_at === null && $active && $fresh ? \App\Support\WorkerLimits::forRequest($job) : null,
             'preflightCurrent' => $job->archived_at === null ? \App\Support\MigrationPreflight::current($preflightJob, $preflightJob->active_attempt_id) : null,
-            'preflightRequired' => (bool) config('migrator.preflight_required', true),
+            'preflightRequired' => $retryScope === null || isset($retryScope['folder_tree']) || (bool) config('migrator.preflight_required', true),
             'preflight' => $preflight,
             'destinations' => TestJobScope::destinations(),
             'savedDestinations' => $this->savedDestinations(),
@@ -283,6 +283,8 @@ final class OperatorController
                 'date_through' => $retryScope['date_through'] ?? null,
                 'folder_mapping' => implode("\n", array_map(fn ($source, $target) => $source.'='.$target,
                     array_keys($retryScope['folder_mapping'] ?? []), array_values($retryScope['folder_mapping'] ?? []))),
+                'destination_root' => null,
+                'folder_overrides' => null,
                 'gmail_labels' => $retryScope['gmail_labels'] ?? 'folders',
             ]);
         }
@@ -303,6 +305,8 @@ final class OperatorController
             'date_from' => ['nullable', 'string', 'max:10'],
             'date_through' => ['nullable', 'string', 'max:10'],
             'folder_mapping' => ['nullable', 'string', 'max:32768'],
+            'destination_root' => ['nullable', 'string', 'max:8192'],
+            'folder_overrides' => ['nullable', 'string', 'max:'.\App\Support\FolderPlan::MAX_BYTES],
             'gmail_labels' => ['nullable', 'string'],
         ] + $destinationRules);
         $controls = array_filter(
@@ -317,6 +321,15 @@ final class OperatorController
             'folders' => $input['folders'],
             ...$controls,
         ];
+        if ($retryScope !== null) {
+            $scope += array_intersect_key($retryScope, array_flip(['folder_tree', 'resolved_folder_plan']));
+        } elseif (isset($input['folder_overrides']) || isset($input['destination_root'])) {
+            if (! empty($scope['folder_mapping'])) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['folder_overrides' => 'Use the folder picker to submit mappings for this migration.']);
+            }
+            $scope['folder_tree'] = \App\Support\FolderPlan::fromEditor($input['destination_root'] ?? null,
+                $input['folder_overrides'] ?? '[]', $input['folders']);
+        }
         if (($scope['source_host'] ?? null) === $scope['destination_host']
             && (SourceConnection::isImap($connection) ? $scope['destination'] === $scope['source']
                 : SourceMailbox::matches($scope['source'], $scope['destination']))) {
@@ -330,7 +343,7 @@ final class OperatorController
             abort_if($encrypted === null, 409, 'This saved destination is unavailable.');
         }
         $save = $adding && ($input['save_destination'] ?? false);
-        $preflight = (bool) config('migrator.preflight_required', true);
+        $preflight = isset($scope['folder_tree']) || (bool) config('migrator.preflight_required', true);
         DB::transaction(function () use ($id, $connection, $scope, $encrypted, $save, $preflight): void {
             $now = now();
             $updated = $this->readyToStart($id, $now)

@@ -115,7 +115,7 @@ Artisan::command('migrator:revoke {id}', function (): int {
     return 0;
 })->purpose('Revoke a test invitation and status access');
 
-Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--rerun-copied=} {--reason=} {--scope-hash=} {--attempt=} {--phase=} {--total=}', function (): int {
+Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--rerun-copied=} {--reason=} {--scope-hash=} {--attempt=} {--phase=} {--total=} {--folder-plan}', function (): int {
     $action = $this->argument('action');
     $workerAttempt = (string) $this->option('attempt');
     if (! preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D', $workerAttempt)) {
@@ -185,7 +185,14 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                 $total === null ? null : (int) $total, $copied === null ? null : (int) $copied) ? 0 : 1;
         }
         if ($action === 'preflight-succeeded') {
-            return \App\Support\MigrationPreflight::finish($this->argument('id'), $attempt) ? 0 : 1;
+            $plan = null;
+            if ($this->option('folder-plan')) {
+                $json = stream_get_contents(STDIN, \App\Support\FolderPlan::MAX_BYTES + 1);
+                if ($json === false || strlen($json) > \App\Support\FolderPlan::MAX_BYTES) return 1;
+                $plan = json_decode($json, true, 8);
+                if (! is_array($plan)) return 1;
+            }
+            return \App\Support\MigrationPreflight::finish($this->argument('id'), $attempt, $plan) ? 0 : 1;
         }
         if (in_array($action, ['check', 'heartbeat', 'metadata', 'renew-token'], true)) {
             if ($action === 'heartbeat') {
@@ -204,6 +211,8 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             }
             if ($action === 'metadata') {
                 $limits = json_decode($active->limits, true, flags: JSON_THROW_ON_ERROR);
+                $plan = TestJobScope::decode($active->scope)['resolved_folder_plan'] ?? null;
+                if ($plan !== null) $limits['resolved_folder_plan'] = $plan;
                 $this->line(json_encode($limits + ['hard_deadline' => strtotime($active->hard_deadline_at), 'kind' => $active->kind], JSON_THROW_ON_ERROR));
             } elseif ($action === 'renew-token') {
                 $credentials = $request->first(['google_token', 'google_token_expires_at']);
@@ -285,10 +294,14 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                     }
                 }
             }
-            if (! $isPreflight && \App\Support\MigrationPreflight::required($job)
-                && \App\Support\MigrationPreflight::current($job) === null) {
-                $this->error('A current, operator-approved preflight is required.');
-                return 1;
+            $plan = null;
+            if (! $isPreflight && \App\Support\MigrationPreflight::required($job)) {
+                $approved = \App\Support\MigrationPreflight::current($job);
+                if ($approved === null) {
+                    $this->error('A current, operator-approved preflight is required.');
+                    return 1;
+                }
+                $plan = TestJobScope::decode($approved->scope)['resolved_folder_plan'] ?? null;
             }
             $limits = WorkerLimits::forRequest($job);
             if ($isPreflight) {
@@ -306,7 +319,7 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                 'destination_password' => $isPreflight ? $job->destination_password : null,
             ]);
             if ($updated === 1) {
-                MigrationAttempt::record($attempt, $this->argument('id'), $limits, $isPreflight ? 'preflight' : 'copy');
+                MigrationAttempt::record($attempt, $this->argument('id'), $limits, $isPreflight ? 'preflight' : 'copy', $plan);
                 if ($isPreflight && isset($credentialVersion)) {
                     DB::table('migration_attempts')->where('id', $attempt)->update(['destination_version' => $credentialVersion]);
                 }

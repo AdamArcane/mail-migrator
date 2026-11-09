@@ -9,44 +9,42 @@
 @endphp
 <details class="migration-actions-menu" name="migration-actions">
     <summary aria-label="Migration actions for {{ $job->name ?: 'Unnamed migration' }}" title="Migration actions">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
-            <circle cx="12" cy="5" r="1.75" /><circle cx="12" cy="12" r="1.75" /><circle cx="12" cy="19" r="1.75" />
-        </svg>
+        <x-tabler-icon name="dots-vertical" :size="20" />
     </summary>
     <div class="migration-actions-popover">
         @if ($canViewLinks)
-            <a href="{{ route('operator.links', ['id' => $job->id], false) }}" data-modal-open data-modal-title="Invitation links">View links</a>
+            <a href="{{ route('operator.links', ['id' => $job->id], false) }}" data-modal-open data-modal-title="Invitation links"><x-tabler-icon name="link" />View links</a>
         @endif
         @if ($canPause)
             <form method="post" action="{{ route('operator.pause', ['id' => $job->id], false) }}">
                 @csrf
-                <button type="submit">Pause migration</button>
+                <button type="submit"><x-tabler-icon name="player-pause" />Pause migration</button>
             </form>
         @elseif ($canResume)
             <form method="post" action="{{ route('operator.resume', ['id' => $job->id], false) }}">
                 @csrf
-                <button type="submit">Resume migration</button>
+                <button type="submit"><x-tabler-icon name="player-play" />Resume migration</button>
             </form>
         @endif
         @if ($canReauthorize)
             <form method="post" action="{{ route('operator.reauthorize', ['id' => $job->id], false) }}">
                 @csrf
-                <button type="submit">Request fresh authorization</button>
+                <button type="submit"><x-tabler-icon name="key" />Request fresh authorization</button>
             </form>
         @endif
         @if ($job->archived_at)
             <form method="post" action="{{ route('operator.restore', ['id' => $job->id], false) }}">
                 @csrf
-                <button type="submit">Restore migration</button>
+                <button type="submit"><x-tabler-icon name="restore" />Restore migration</button>
             </form>
         @elseif ($canArchiveOrDelete)
             <form method="post" action="{{ route('operator.archive', ['id' => $job->id], false) }}">
                 @csrf
-                <button type="submit">Archive migration</button>
+                <button type="submit"><x-tabler-icon name="archive" />Archive migration</button>
             </form>
         @endif
         @if ($canArchiveOrDelete)
-            <a href="{{ route('operator.delete.confirm', ['id' => $job->id], false) }}" data-modal-open data-modal-title="Delete migration">Delete migration</a>
+            <a href="{{ route('operator.delete.confirm', ['id' => $job->id], false) }}" data-modal-open data-modal-title="Delete migration"><x-tabler-icon name="trash" />Delete migration</a>
         @endif
         @if (! ($canViewLinks || $canPause || $canResume || $canReauthorize || $job->archived_at || $canArchiveOrDelete))
             <p>No actions available while this migration is running or stopping.</p>
