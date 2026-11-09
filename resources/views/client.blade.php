@@ -62,4 +62,26 @@
         <p>{{ $providers[$job->mock_provider] }} test authorization recorded. This request will not transfer mail.</p>
     @endif
     </div>
+    @if (in_array($job->status, \App\Http\ClientMigrationController::NOTE_EDITABLE_STATUSES, true))
+        <section class="recipient-status-card" aria-labelledby="recipient-note-heading">
+            <h2 id="recipient-note-heading">Note for the migration operator</h2>
+            <p>Share folders to leave out, date ranges, or anything else that would help with your migration.</p>
+            @if (session('recipient_notice'))<p class="notice notice-success" role="status">{{ session('recipient_notice') }}</p>@endif
+            <form class="recipient-form" method="post" action="{{ route('migration.note.save', ['id' => $job->id], false) }}">
+                @csrf
+                <div class="form-field">
+                    <label for="recipient-note">Additional information or requests (optional)</label>
+                    <textarea id="recipient-note" name="recipient_note" rows="5" maxlength="2000">{{ old('recipient_note', $job->recipient_note ?? '') }}</textarea>
+                    <p>Up to 2,000 characters. Your note is shared with the migration operator.</p>
+                    @error('recipient_note')<p role="alert">{{ $message }}</p>@enderror
+                </div>
+                <button type="submit">Save note</button>
+            </form>
+        </section>
+    @elseif ($job->recipient_note)
+        <section class="recipient-status-card" aria-labelledby="recipient-note-heading">
+            <h2 id="recipient-note-heading">Your note to the migration operator</h2>
+            <p class="recipient-note-text">{{ $job->recipient_note }}</p>
+        </section>
+    @endif
 @endsection

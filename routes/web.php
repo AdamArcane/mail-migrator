@@ -24,6 +24,7 @@ Route::get('/oauth/custom/{provider}/callback', function (\Illuminate\Http\Reque
 
 Route::prefix('migration/{id}')->where(['id' => '[0-9a-f-]{36}'])->group(function (): void {
     Route::get('/', [ClientMigrationController::class, 'status'])->name('migration.status');
+    Route::post('/note', [ClientMigrationController::class, 'saveNote'])->name('migration.note.save');
     Route::get('/imap', [ImapSourceController::class, 'form'])->name('imap.form');
     Route::post('/imap', [ImapSourceController::class, 'save'])->name('imap.save');
     Route::post('/google', [GoogleConsentController::class, 'start'])->name('google.start');

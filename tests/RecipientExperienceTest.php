@@ -72,6 +72,39 @@ final class RecipientExperienceTest extends TestCase
         $this->assertStringStartsWith('https://accounts.google.com/', $response->headers->get('Location'));
     }
 
+    public function test_recipient_can_leave_and_update_a_note_for_the_operator_before_copy(): void
+    {
+        $job = $this->job();
+        $path = '/migration/'.$job->id;
+        $this->post($path.'/note', ['recipient_note' => 'Please skip Spam'])->assertNotFound();
+        $this->get('/invite/'.Crypt::decryptString($job->operator_invitation_token))->assertStatus(303);
+        $this->get($path)->assertOk()->assertSee('Note for the migration operator')->assertSee('Save note');
+        $this->post($path.'/note', ['recipient_note' => str_repeat('a', 2001)])->assertSessionHasErrors('recipient_note');
+        $note = "Please skip Spam and only copy mail after January 2024.\n<script>alert(1)</script>";
+        $this->post($path.'/note', ['recipient_note' => "  {$note}  "])->assertStatus(303);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'recipient_note' => $note]);
+        $this->get($path)->assertOk()->assertSee('Your note was saved')->assertSee('&lt;script&gt;', false)
+            ->assertDontSee('<script>', false);
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()
+            ->assertSee('Recipient note')->assertSee('Please skip Spam')->assertSee('&lt;script&gt;', false)
+            ->assertDontSee('<script>', false);
+
+        DB::table('migration_requests')->where('id', $job->id)->update(['status' => 'test_requested']);
+        $this->post($path.'/note', ['recipient_note' => 'Change the date range'])->assertConflict();
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'recipient_note' => $note]);
+        $this->get($path)->assertOk()->assertSee('Your note to the migration operator')->assertDontSee('Save note');
+    }
+
+    public function test_recipient_can_clear_a_note_during_preflight(): void
+    {
+        $job = $this->job('preflight_ready');
+        $this->get('/invite/'.Crypt::decryptString($job->operator_invitation_token))->assertStatus(303);
+        $path = '/migration/'.$job->id;
+        $this->post($path.'/note', ['recipient_note' => 'Avoid older messages'])->assertStatus(303);
+        $this->post($path.'/note', ['recipient_note' => '  '])->assertStatus(303);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'recipient_note' => null]);
+    }
+
     public function test_connected_recipient_has_no_required_reconnect_and_portal_opens_existing_status_at_top_level(): void
     {
         $job = $this->job('awaiting_start');

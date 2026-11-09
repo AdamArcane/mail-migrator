@@ -12,6 +12,8 @@ use Illuminate\Validation\Rule;
 final class ClientMigrationController
 {
     public const PROVIDERS = ['google' => 'Google', 'microsoft' => 'Microsoft'];
+    public const NOTE_EDITABLE_STATUSES = ['awaiting_authorization', 'awaiting_start', 'preflight_requested',
+        'preflight_running', 'preflight_ready', 'preflight_failed', 'test_failed'];
 
     public function invite(Request $request, string $token): RedirectResponse
     {
@@ -39,6 +41,23 @@ final class ClientMigrationController
             'supportedProviders' => SupportedSourceProviders::labels(),
             'retrySource' => $job->google_oauth ? \App\Support\SourceMailbox::retrySource($id) : null,
         ]);
+    }
+
+    public function saveNote(Request $request, string $id): RedirectResponse
+    {
+        $job = $this->authorizedJob($request, $id);
+        abort_unless(in_array($job->status, self::NOTE_EDITABLE_STATUSES, true), 409,
+            'This migration can no longer accept new notes.');
+        $input = $request->validate(['recipient_note' => ['nullable', 'string', 'max:2000']]);
+        $note = trim($input['recipient_note'] ?? '');
+        $updated = DB::table('migration_requests')->where('id', $id)
+            ->where('expires_at', '>', now())
+            ->whereIn('status', self::NOTE_EDITABLE_STATUSES)
+            ->update(['recipient_note' => $note === '' ? null : $note, 'updated_at' => now()]);
+        abort_unless($updated === 1, 409, 'This migration can no longer accept new notes.');
+
+        $request->session()->flash('recipient_notice', 'Your note was saved for the migration operator.');
+        return new RedirectResponse(route('migration.status', ['id' => $id], false), 303);
     }
 
     public function authorizeProvider(Request $request, string $id): RedirectResponse
@@ -105,7 +124,7 @@ final class ClientMigrationController
             ->where('expires_at', '>', now())
             ->select(['id', 'status', 'start_policy', 'google_oauth', 'mock_provider',
                 'google_authorized_email', 'expected_source_email', 'google_token_expires_at',
-                'google_refresh_token_expires_at', 'source_provider', 'imap_profile_id', 'imap_host', 'imap_port', 'imap_security', 'imap_login'])
+                'google_refresh_token_expires_at', 'source_provider', 'imap_profile_id', 'imap_host', 'imap_port', 'imap_security', 'imap_login', 'recipient_note'])
             ->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->selectRaw('imap_password IS NOT NULL AS imap_has_password')->first();
 
         abort_if($job === null, 404);

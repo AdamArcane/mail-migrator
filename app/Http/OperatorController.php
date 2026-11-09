@@ -93,7 +93,7 @@ final class OperatorController
             ->select([
                 'id', 'name', 'status', 'start_policy', 'expires_at', 'google_authorized_email', 'google_oauth',
                 'google_token_expires_at', 'test_job_scope', 'test_failure_reason', 'expected_source_email',
-                'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'google_refresh_token_expires_at', 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login', 'cancel_requested_at', 'cancelled_at',
+                'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'google_refresh_token_expires_at', 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login', 'cancel_requested_at', 'cancelled_at', 'recipient_note',
             ])->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->selectRaw('imap_password IS NOT NULL AS imap_has_password')->first();
         abort_if($job === null, 404);
 

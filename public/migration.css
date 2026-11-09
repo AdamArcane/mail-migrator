@@ -288,6 +288,7 @@ body.workspace-ui { padding: 0; background: var(--canvas); color: var(--ink); fo
 .recipient-ui input, .recipient-ui select { border: 1px solid #c8ced9; background: #fff; padding: 10px 12px; }
 .recipient-status-card { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 18px; }
 .recipient-status-card h2 { margin-top: 0; }
+.recipient-note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .recipient-status-card details { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 16px; font-size: .875rem; }
 .recipient-status-card summary { cursor: pointer; color: var(--brand); }
 .recipient-form { margin-top: 24px; }
