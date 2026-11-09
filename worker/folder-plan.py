@@ -7,6 +7,10 @@ import sys
 from pathlib import Path
 
 
+class DuplicateTarget(ValueError):
+    pass
+
+
 def layout(log, side):
     prefix = f'Host{side}: separator and prefix: '
     rows = [line[len(prefix):] for line in log if line.startswith(prefix)]
@@ -86,8 +90,10 @@ def resolve(scope, log, previous=None):
                 raise ValueError('A folder segment contains the destination separator')
             target = namespace + sep.join(pieces)
         key = target.casefold()
-        if '=' in source or not valid_target(target) or key in targets:
-            raise ValueError('Unsupported folder name or duplicate target')
+        if '=' in source or not valid_target(target):
+            raise ValueError('Unsupported folder name')
+        if key in targets:
+            raise DuplicateTarget('Duplicate target folder')
         targets.add(key)
         paths.append({'source': source, 'target': target, 'exists': False})
     return {'separator': sep, 'namespace': namespace, 'paths': paths}
@@ -118,5 +124,7 @@ if __name__ == '__main__':
         if len(result) > 524288:
             raise ValueError('Resolved folder plan is too long')
         print(result)
+    except DuplicateTarget:
+        sys.exit(2)
     except (OSError, ValueError, KeyError, UnicodeError):
         sys.exit('Destination folder plan could not be verified.')

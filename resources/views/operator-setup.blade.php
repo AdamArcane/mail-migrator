@@ -121,7 +121,8 @@
                     <p role="alert">This preflight is no longer current. Run preflight again before starting.</p>
                 @endif
             @endif
-            @if (in_array($job->status, ['preflight_requested', 'preflight_ready'], true))
+            @if (in_array($job->status, ['preflight_requested', 'preflight_ready'], true)
+                || ($job->status === 'preflight_failed' && $job->test_failure_reason === 'folder_mapping_conflict'))
                 <form method="post" action="{{ route('operator.preflight.reset', ['id' => $job->id], false) }}">
                     @csrf
                     <button class="button button-secondary" type="submit">Review setup and repeat preflight</button>
@@ -204,6 +205,11 @@
                 <form class="migration-setup-form" method="post" action="{{ route('operator.start', ['id' => $job->id], false) }}">
                     @csrf
                     <input type="hidden" name="source_review_token" value="{{ $sourceReviewToken }}">
+                    <div class="notice notice-action folder-conflict-notice" data-folder-conflict-notice hidden>
+                        <p role="status"><strong data-folder-conflict-count></strong> The copy can start only if preflight confirms that every selected folder has a unique destination.</p>
+                        <p>Deselect one of the conflicting folders or give it a different destination.</p>
+                        <button class="notice-action-link" type="button" data-review-folder-conflict>Review folder conflicts</button>
+                    </div>
                     <x-migration-panel-section title="Source and destination" id="setup-mailboxes" :open="true">
                         @include('migration-source-summary')
                         <div class="form-field">

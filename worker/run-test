@@ -222,11 +222,16 @@ run_phase() {
 }
 
 resolve_folder_plan() {
+    local plan_status=0
     failure=folder_plan_invalid
     if [[ "${ARCANE_CLAIM_ACTION:-claim-google}" != claim-preflight-google ]]; then
         python3 -c 'import json,sys; sys.exit("resolved_folder_plan" not in json.load(sys.stdin))' < "$run/attempt.json" || return 1
     fi
-    python3 worker/folder-plan.py resolve "$run/login.log" "$run/attempt.json" <<< "$scope" > "$run/folder-plan.json" || return 1
+    python3 worker/folder-plan.py resolve "$run/login.log" "$run/attempt.json" <<< "$scope" > "$run/folder-plan.json" || plan_status=$?
+    if (( plan_status != 0 )); then
+        if (( plan_status == 2 )); then failure=folder_mapping_conflict; fi
+        return 1
+    fi
     python3 worker/copy-controls.py "$run/folder-plan.json" <<< "$scope" > "$run/folder-args" || return 1
     mapfile -d '' -t copy_controls < "$run/folder-args"
     [[ "${copy_controls[0]:-}" == "$selected_folder_count" ]] || return 1

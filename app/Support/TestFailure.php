@@ -6,6 +6,7 @@ enum TestFailure: string
 {
     case FolderMissing = 'folder_missing';
     case FolderPlanInvalid = 'folder_plan_invalid';
+    case FolderMappingConflict = 'folder_mapping_conflict';
     case LoginFailed = 'login_failed';
     case PreviewFailed = 'preview_failed';
     case CopyFailed = 'copy_failed';
@@ -22,6 +23,7 @@ enum TestFailure: string
         return match ($this) {
             self::FolderMissing => 'A selected source folder was not visible over IMAP. Check the exact folder name and whether it is available in IMAP.',
             self::FolderPlanInvalid => 'The destination folder paths could not be used. Check for duplicate paths, unsupported folder names, or a change in the destination folder layout.',
+            self::FolderMappingConflict => 'Two or more selected folders resolve to the same destination. Deselect a conflicting folder or give it a different destination, then run preflight again.',
             self::LoginFailed => 'A mailbox connection failed. Check the destination settings and review the saved connection before retrying.',
             self::PreviewFailed => 'The folder preview failed before copying. Check the mailbox and folder settings.',
             self::CopyFailed => 'The copy stopped before finishing. Some messages may already be on the destination.',

@@ -39,5 +39,5 @@ class FolderPlanTest(unittest.TestCase):
             folder_plan.resolve(self.scope, changed, plan)
 
         self.scope['folder_tree']['overrides'][0]['path'] = 'projects/2025'
-        with self.assertRaisesRegex(ValueError, 'duplicate target'):
+        with self.assertRaises(folder_plan.DuplicateTarget):
             folder_plan.resolve(self.scope, self.log)

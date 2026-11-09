@@ -10,6 +10,9 @@
     const search = picker.querySelector('[data-folder-search]');
     const clearSearch = picker.querySelector('[data-folder-search-clear]');
     const searchResults = picker.querySelector('[data-folder-search-results]');
+    const form = picker.closest('form');
+    const conflictNotice = form.querySelector('[data-folder-conflict-notice]');
+    let firstConflict = null;
     const nodes = [...picker.querySelectorAll('[data-folder-node]')].reverse();
     const toggles = [...picker.querySelectorAll('.folder-toggle')];
     let savedExpansion = null;
@@ -62,6 +65,7 @@
     function updateDestinations() {
         const overrides = [];
         const proposedTargets = new Map();
+        const conflicts = new Set();
         const destinationRoot = root.value.trim();
         if (rootStatus) rootStatus.textContent = destinationRoot || 'Optional';
         for (const editor of picker.querySelectorAll('[data-folder-destination]')) {
@@ -97,6 +101,8 @@
                 const other = proposedTargets.get(key);
                 other.textContent ||= duplicate;
                 other.hidden = false;
+                conflicts.add(other);
+                conflicts.add(warning);
             } else {
                 proposedTargets.set(key, warning);
             }
@@ -104,6 +110,13 @@
             if (path) overrides.push({ source: checkbox.value, path, exact });
         }
         overridePayload.value = JSON.stringify(overrides);
+        firstConflict = conflicts.values().next().value ?? null;
+        if (conflictNotice) {
+            conflictNotice.hidden = !firstConflict;
+            const message = conflictNotice.querySelector('[data-folder-conflict-count]');
+            const text = firstConflict ? `${conflicts.size} selected folders have conflicting proposed destinations.` : '';
+            if (message.textContent !== text) message.textContent = text;
+        }
     }
 
     function updateSelection() {
@@ -143,7 +156,21 @@
         event.preventDefault();
         setEditor(openEditor, false, true);
     });
-    const form = picker.closest('form');
+    conflictNotice?.querySelector('[data-review-folder-conflict]').addEventListener('click', () => {
+        if (!firstConflict) return;
+        if (search) {
+            search.value = '';
+            filterFolders();
+        }
+        picker.open = true;
+        const node = firstConflict.closest('[data-folder-node]');
+        let parent = node.parentElement.closest('[data-folder-node]');
+        while (parent) {
+            setBranchExpanded(parent.querySelector(':scope > .folder-row > .folder-toggle'), true);
+            parent = parent.parentElement.closest('[data-folder-node]');
+        }
+        node.querySelector(':scope > .folder-row [data-folder-map-toggle]').focus();
+    });
     form.addEventListener('submit', updateDestinations);
     form.addEventListener('invalid', (event) => {
         const panel = event.target.closest('.migration-panel-section');
