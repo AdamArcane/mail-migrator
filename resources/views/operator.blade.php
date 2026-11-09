@@ -70,6 +70,17 @@
                 @if ($active && $job->has_operator_links)
                     <a class="button button-secondary button-icon" href="{{ route('operator.links', ['id' => $job->id], false) }}" aria-label="View links" title="View links">@include('icons.link')</a>
                 @endif
+                @if ($active && $job->start_policy === 'manual' && in_array($job->status, ['test_requested', 'test_running'], true))
+                    <form method="post" action="{{ route('operator.pause', ['id' => $job->id], false) }}">
+                        @csrf
+                        <button class="button button-secondary" type="submit">Pause</button>
+                    </form>
+                @elseif ($enabled && $active && $job->start_policy === 'manual' && $job->status === 'paused')
+                    <form method="post" action="{{ route('operator.resume', ['id' => $job->id], false) }}">
+                        @csrf
+                        <button type="submit">Resume</button>
+                    </form>
+                @endif
                 @if ($enabled && $active && $job->status === 'awaiting_start' && $fresh)
                     {{-- <a class="button" href="{{ route('operator.setup', ['id' => $job->id], false) }}">Set up migration</a> --}}
                 @else

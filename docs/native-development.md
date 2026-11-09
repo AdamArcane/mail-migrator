@@ -54,9 +54,17 @@ No mailbox credentials are serialized in queue payloads.
 The development command uses `queue:listen` so application code reloads for each
 job; an active transfer continues with its loaded code. The existing runner
 retains approval, immutable scope, preflight, attempt fencing, leases, progress,
-Google token renewal and verified cancellation cleanup. Dispatch and notifications
+Google token renewal and verified stop cleanup. Dispatch and notifications
 are controlled by Laravel instead of host timers. Health checks use scheduler
 and worker heartbeats and failed queue records, without inspecting host services.
+
+Operators can pause a queued or running copy from its details page. A running
+copy remains in "Pausing" until worker, relay and temporary credential cleanup
+is confirmed. Resume reopens the saved destination and folder setup for connection
+review, preflight and approval; already copied messages are checked and skipped.
+If the source connection has expired or cannot be renewed, the recipient must
+reconnect before the operator can resume. Cancellation is still available while
+a migration is pausing or paused.
 
 Useful commands:
 

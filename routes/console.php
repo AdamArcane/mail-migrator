@@ -162,6 +162,13 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
         if ($action === 'cancel-ack') {
             return \App\Support\MigrationCancellation::confirmStopped($this->argument('id'), $attempt) ? 0 : 1;
         }
+        if ($action === 'pause-check') {
+            return DB::table('migration_requests')->where('id', $this->argument('id'))
+                ->where('active_attempt_id', $attempt)->where('status', 'pause_requested')->exists() ? 0 : 1;
+        }
+        if ($action === 'pause-ack') {
+            return \App\Support\MigrationPause::confirmStopped($this->argument('id'), $attempt) ? 0 : 1;
+        }
         if ($action === 'progress') {
             $total = $this->option('total');
             $copied = $this->option('copied');
@@ -386,7 +393,7 @@ Artisan::command('migrator:recover-tests', function (): void {
 Artisan::command('migrator:next-test', function (): void {
     SourceConnection::purgeExpired();
     MigrationAttempt::recover();
-    if (DB::table('migration_requests')->where('status', 'cancel_requested')->exists()) {
+    if (DB::table('migration_requests')->whereIn('status', ['cancel_requested', 'pause_requested'])->exists()) {
         $this->line('cancel_cleanup');
         return;
     }

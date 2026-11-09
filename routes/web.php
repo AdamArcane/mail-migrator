@@ -86,6 +86,8 @@ Route::post('/operator/requests/{id}/start', [OperatorController::class, 'start'
     ->whereUuid('id')->name('operator.start');
 Route::post('/operator/requests/{id}/retry', [OperatorController::class, 'retryWithConnection'])->whereUuid('id')->name('operator.retry');
 Route::post('/operator/requests/{id}/cancel', [OperatorController::class, 'cancel'])->whereUuid('id')->name('operator.cancel');
+Route::post('/operator/requests/{id}/pause', [OperatorController::class, 'pause'])->whereUuid('id')->name('operator.pause');
+Route::post('/operator/requests/{id}/resume', [OperatorController::class, 'resume'])->whereUuid('id')->name('operator.resume');
 Route::post('/operator/requests/{id}/reauthorize', [OperatorController::class, 'requestFreshAuthorization'])
     ->whereUuid('id')->name('operator.reauthorize');
 

@@ -16,4 +16,5 @@ Artisan::command('migrator:queued-mode {id}', function (): int {
 // Only the host dispatcher, under its exclusive worker lock after cleanup, calls this.
 Artisan::command('migrator:cancel-cleanup', function (): void {
     $this->info('Confirmed '.\App\Support\MigrationCancellation::confirmAllStopped().' stopped cancellation(s).');
-})->purpose('Acknowledge pending cancellations after host worker and secret cleanup');
+    $this->info('Confirmed '.\App\Support\MigrationPause::confirmAllStopped().' stopped pause(s).');
+})->purpose('Acknowledge pending stops after host worker and secret cleanup');

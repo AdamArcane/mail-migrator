@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by run-test; acknowledge cancellation only after confirmed host cleanup.
+# Sourced by run-test; acknowledge a stop only after confirmed host cleanup.
 cleanup() {
     local stopped=false
     if python3 worker/runtime.py stop "$name"; then
@@ -13,10 +13,10 @@ cleanup() {
         for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
     fi
     if [[ "$stopped" != true ]]; then
-        echo 'Worker cleanup is incomplete; cancellation remains pending.' >&2
+        echo 'Worker cleanup is incomplete; the stop remains pending.' >&2
         return
     fi
-    if [[ "$claimed" == true ]] && artisan cancel-check </dev/null >/dev/null 2>&1; then
+    if [[ "$claimed" == true ]] && { artisan cancel-check </dev/null >/dev/null 2>&1 || artisan pause-check </dev/null >/dev/null 2>&1; }; then
         if [[ -n "$s" ]]; then
             rm -f -- "$s/source.oauth-token" "$s/source.expires-at"
             rmdir -- "$s" 2>/dev/null || true
@@ -29,6 +29,9 @@ cleanup() {
         if artisan cancel-ack </dev/null >/dev/null 2>&1; then
             cancellation_confirmed=true
             echo 'Cancellation confirmed: worker, relays and staged credentials removed.'
+        elif artisan pause-ack </dev/null >/dev/null 2>&1; then
+            cancellation_confirmed=true
+            echo 'Pause confirmed: worker, relays and staged credentials removed.'
         else
             artisan failed --reason="$failure" </dev/null || true
         fi

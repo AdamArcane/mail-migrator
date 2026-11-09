@@ -59,6 +59,11 @@ final class MigrationCancellationTest extends TestCase
         $this->post('/operator/requests/'.$job->id.'/cancel', [], $this->signInOperator())->assertStatus(303);
     }
 
+    private function pause(object $job): void
+    {
+        $this->post('/operator/requests/'.$job->id.'/pause', [], $this->signInOperator())->assertStatus(303);
+    }
+
     private function worker(object $job, string $action, array $extra = []): array
     {
         return ['id' => $job->id, 'action' => $action, '--attempt' => $job->active_attempt_id] + $extra;
@@ -76,6 +81,67 @@ final class MigrationCancellationTest extends TestCase
             $this->assertDatabaseMissing('migration_attempts', ['request_id' => $job->id]);
             $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim-queued-google', '--attempt' => (string) Str::uuid()])->assertExitCode(1);
         }
+    }
+
+    public function test_queued_copy_can_be_paused_and_resumed_for_review(): void
+    {
+        $job = $this->job();
+        $this->guestOperator()->post('/operator/requests/'.$job->id.'/pause')->assertRedirect('/operator/login');
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'test_requested']);
+        $this->pause($job);
+        $this->pause($job);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'paused']);
+        $this->artisan('migrator:next-test')->assertExitCode(0);
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())
+            ->assertOk()->assertSee('Resume migration');
+        $this->post('/operator/requests/'.$job->id.'/resume', [], $this->signInOperator())->assertStatus(303);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'awaiting_start',
+            'approved_preflight_id' => null, 'destination_password' => null]);
+        $this->post('/operator/requests/'.$job->id.'/resume', [], $this->signInOperator())->assertConflict();
+    }
+
+    public function test_running_copy_pauses_only_after_confirmed_cleanup_and_fences_worker_writes(): void
+    {
+        $job = $this->job('test_running');
+        MigrationAttempt::heartbeat($job->active_attempt_id, $job->id, 'copy');
+        $this->assertTrue(MigrationProgress::report($job->id, $job->active_attempt_id, null, 4));
+        $this->pause($job);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'pause_requested']);
+        $this->assertDatabaseHas('migration_attempts', ['id' => $job->active_attempt_id, 'status' => 'pausing', 'messages_copied_progress' => 4]);
+        foreach (['check', 'heartbeat', 'renew-token', 'succeeded', 'failed'] as $action) {
+            $this->artisan('migrator:imap-test', $this->worker($job, $action))->assertExitCode(1);
+        }
+        $this->assertFalse(MigrationProgress::report($job->id, $job->active_attempt_id, null, 5));
+        $this->post('/operator/requests/'.$job->id.'/resume', [], $this->signInOperator())->assertConflict();
+        $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'pause-ack', '--attempt' => (string) Str::uuid()])->assertExitCode(1);
+        $this->artisan('migrator:next-test')->expectsOutput('cancel_cleanup')->assertExitCode(0);
+        $this->artisan('migrator:imap-test', $this->worker($job, 'pause-ack'))->assertExitCode(0);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'paused',
+            'google_refresh_token' => $job->google_refresh_token]);
+        $this->assertDatabaseHas('migration_attempts', ['id' => $job->active_attempt_id, 'status' => 'paused', 'messages_copied_progress' => 4]);
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())
+            ->assertOk()->assertSee('Migration paused')->assertSee('Last reported copied count:');
+    }
+
+    public function test_pause_survives_dead_worker_and_cancellation_can_override_it(): void
+    {
+        $job = $this->job('test_running');
+        $this->pause($job);
+        $this->travel(181)->seconds();
+        $this->artisan('migrator:recover-tests')->assertExitCode(0);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'pause_requested']);
+        $this->artisan('migrator:cancel-cleanup')->assertExitCode(0);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'paused']);
+        $this->cancel($job);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'cancelled', 'google_refresh_token' => null]);
+
+        $other = $this->job('test_running');
+        $this->pause($other);
+        $this->cancel($other);
+        $this->assertDatabaseHas('migration_requests', ['id' => $other->id, 'status' => 'cancel_requested']);
+        $this->assertDatabaseHas('migration_attempts', ['id' => $other->active_attempt_id, 'status' => 'cancelling']);
+        $this->artisan('migrator:imap-test', $this->worker($other, 'pause-ack'))->assertExitCode(1);
+        $this->artisan('migrator:imap-test', $this->worker($other, 'cancel-ack'))->assertExitCode(0);
     }
 
     public function test_running_cancellation_fences_writes_and_waits_for_confirmed_host_cleanup(): void

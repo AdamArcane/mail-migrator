@@ -25,6 +25,8 @@ final class RecipientStatus
             'preflight_failed', 'test_failed' => ['Migration needs review', 'Arcane Tech is reviewing the migration. No action needed unless we ask you to reconnect.', 'action'],
             'test_requested' => ['Migration queued', 'The operator has approved your migration. Copying will start shortly. No action needed.', 'progress'],
             'test_running' => ['Migration in progress', 'Your messages are being copied and checked. This page updates automatically.', 'progress'],
+            'pause_requested' => ['Pausing migration', 'The operator has requested a pause. Please wait while the active transfer stops.', 'progress'],
+            'paused' => ['Migration paused', 'Your messages are safe. The operator can resume this migration after reviewing the connection and checks.', 'action'],
             'cancel_requested' => ['Stopping migration', 'The operator has requested a stop. Please wait while the worker finishes stopping.', 'progress'],
             'cancelled' => ['Migration cancelled', 'The migration has stopped. Messages already copied remain on the destination. Arcane Tech can arrange a retry.', 'action'],
             'test_succeeded' => ['Migration complete', 'Your messages have been copied and checked. No further action is needed.', 'success'],

@@ -14,8 +14,8 @@ final class MigrationPresentation
             return $query->where('expires_at', '<=', now())->whereNotIn('status', ['test_succeeded', 'cancelled']);
         }
         $states = match ($filter) {
-            'attention' => ['awaiting_start', 'preflight_ready', 'preflight_failed', 'test_failed'],
-            'active' => ['preflight_requested', 'preflight_running', 'test_requested', 'test_running', 'cancel_requested'],
+            'attention' => ['awaiting_start', 'preflight_ready', 'preflight_failed', 'test_failed', 'paused'],
+            'active' => ['preflight_requested', 'preflight_running', 'test_requested', 'test_running', 'cancel_requested', 'pause_requested'],
             'waiting' => ['awaiting_authorization'],
             'complete' => ['test_succeeded'],
             'cancelled' => ['cancelled'],
@@ -38,6 +38,8 @@ final class MigrationPresentation
             'preflight_failed' => ['Preflight needs review', 'attention'],
             'test_requested' => ['Queued', 'progress'],
             'test_running' => ['In progress', 'progress'],
+            'pause_requested' => ['Pausing', 'progress'],
+            'paused' => ['Paused', 'attention'],
             'test_succeeded' => ['Complete', 'ready'],
             'test_failed' => ['Needs review', 'attention'],
             'cancel_requested' => ['Stopping', 'progress'],

@@ -17,7 +17,7 @@
         @php
             [$statusLabel, $statusTone] = \App\Support\MigrationPresentation::status($job);
         @endphp
-        <div class="detail-card-heading"><h2 id="setup-heading">{{ match (true) { str_starts_with($job->status, 'preflight_') => 'Preflight review', in_array($job->status, ['test_requested', 'test_running', 'test_succeeded', 'test_failed', 'cancel_requested', 'cancelled'], true) => 'Transfer & results', default => 'Migration setup' } }}</h2><span class="status-pill status-pill--{{ $statusTone }}">{{ $statusLabel }}</span></div>
+        <div class="detail-card-heading"><h2 id="setup-heading">{{ match (true) { str_starts_with($job->status, 'preflight_') => 'Preflight review', in_array($job->status, ['test_requested', 'test_running', 'test_succeeded', 'test_failed', 'pause_requested', 'paused', 'cancel_requested', 'cancelled'], true) => 'Transfer & results', default => 'Migration setup' } }}</h2><span class="status-pill status-pill--{{ $statusTone }}">{{ $statusLabel }}</span></div>
         @include('migration-progress')
         @if ($credentialError)<p class="notice notice-action" role="alert">{{ $credentialError }}</p>@endif
         <p><strong>Connected source mailbox:</strong> {{ $job->google_authorized_email ?? 'Waiting for the recipient to choose and authorize a mailbox' }}</p>
@@ -39,7 +39,19 @@
                 @include('copy-controls-summary', ['copyScope' => $scope])
             </div>
         @endif
-        @if ($job->status === 'cancel_requested')
+        @if ($job->status === 'pause_requested')
+            <h3>Pausing migration</h3>
+            <p>Waiting for the active transfer and temporary credentials to be cleaned up. Resume will be available when stopping finishes.</p>
+        @elseif ($job->status === 'paused')
+            <h3>Migration paused</h3>
+            <p>Messages already copied remain on the destination. Resume will review the saved destination and folders and run the required checks before copying continues.</p>
+            @if ($active && $enabled)
+                <form method="post" action="{{ route('operator.resume', ['id' => $job->id], false) }}">
+                    @csrf
+                    <button type="submit">Resume migration</button>
+                </form>
+            @endif
+        @elseif ($job->status === 'cancel_requested')
             <h3>Stopping migration</h3>
             <p>The operator requested cancellation. Waiting for confirmed worker and credential cleanup. Resume is unavailable until stopping finishes.</p>
         @elseif ($job->status === 'cancelled')
@@ -227,7 +239,14 @@
                 default => 'Pending',
             } }}</p>
         @endif
-        @if (in_array($job->status, [...\App\Support\MigrationCancellation::QUEUED, ...\App\Support\MigrationCancellation::RUNNING], true))
+        @if (in_array($job->status, ['test_requested', 'test_running'], true))
+            <form method="post" action="{{ route('operator.pause', ['id' => $job->id], false) }}">
+                @csrf
+                <p>Pause stops the transfer and keeps the migration’s saved scope. Resume requires a connection and fresh checks before copying continues.</p>
+                <button class="button button-secondary" type="submit">Pause migration</button>
+            </form>
+        @endif
+        @if (in_array($job->status, [...\App\Support\MigrationCancellation::QUEUED, ...\App\Support\MigrationCancellation::RUNNING, 'pause_requested'], true))
             <form class="danger-zone" method="post" action="{{ route('operator.cancel', ['id' => $job->id], false) }}">
                 @csrf
                 <p>Cancellation stops future work and disconnects the source mailbox. Messages already copied remain on the destination. Resuming after cancellation requires reconnecting the source mailbox.</p>
@@ -274,12 +293,12 @@
                 @php($attemptScope = \App\Support\TestJobScope::decode($attempt->scope))
                 <article>
                     <p><strong>{{ $attempt->kind === 'preflight' ? 'Preflight: ' : '' }}{{ ucfirst($attempt->status) }}</strong> · Started {{ $attempt->started_at }} UTC</p>
-                    @if (in_array($attempt->status, ['running', 'cancelling'], true) && $attempt->phase)
+                    @if (in_array($attempt->status, ['running', 'pausing', 'cancelling'], true) && $attempt->phase)
                         <p>Current step: {{ ['login' => 'Checking connections', 'preview' => 'Previewing migration', 'copy' => 'Copying messages', 'rerun' => 'Verifying migration'][$attempt->phase] ?? 'Working' }}</p>
                         <p>Last activity {{ $attempt->last_heartbeat_at }} UTC · Runtime limit {{ $attempt->hard_deadline_at }} UTC</p>
                     @endif
                     @if ($attempt->finished_at)<p>Finished {{ $attempt->finished_at }} UTC</p>@endif
-                    @if ($attempt->kind === 'copy' && in_array($attempt->status, ['cancelling', 'cancelled'], true))
+                    @if ($attempt->kind === 'copy' && in_array($attempt->status, ['pausing', 'paused', 'cancelling', 'cancelled'], true))
                         <p>Last reported copied: {{ number_format($attempt->messages_copied_progress) }} (partial count; final total unavailable).</p>
                     @endif
                     @if ($attemptScope)

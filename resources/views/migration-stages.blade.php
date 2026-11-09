@@ -3,6 +3,7 @@
         $job->status === 'awaiting_authorization' => 0,
         $job->status === 'awaiting_start' => 1,
         str_starts_with($job->status, 'preflight_') => 2,
+        in_array($job->status, ['pause_requested', 'paused'], true) => 3,
         in_array($job->status, ['cancel_requested', 'cancelled'], true) => (($progress->kind ?? $attempts->first()?->kind ?? null) === 'copy' ? 3 : 2),
         default => 3,
     };

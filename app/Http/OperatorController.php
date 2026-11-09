@@ -41,7 +41,7 @@ final class OperatorController
 
         return response()->view('operator', [
             'jobs' => $query->latest('created_at')->orderBy('id')->select([
-                    'id', 'name', 'status', 'expires_at', 'google_token_expires_at', 'google_authorized_email', 'expected_source_email', 'google_refresh_token_expires_at', 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login',
+                    'id', 'name', 'status', 'start_policy', 'expires_at', 'google_token_expires_at', 'google_authorized_email', 'expected_source_email', 'google_refresh_token_expires_at', 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login',
                     'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'test_failure_reason',
                 ])->selectRaw('operator_invitation_token IS NOT NULL AS has_operator_links')
                 ->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->selectRaw('imap_password IS NOT NULL AS imap_has_password')->paginate(20)->withQueryString(),
@@ -345,6 +345,24 @@ final class OperatorController
         abort_unless(\App\Support\MigrationCancellation::request($id), 409,
             'This migration is no longer eligible for cancellation. Refresh its details.');
         $request->session()->flash('operator_notice', 'Cancellation recorded. Running work must stop before this migration can be resumed.');
+        return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
+    }
+
+    public function pause(Request $request, string $id): RedirectResponse
+    {
+        $this->authorize($request);
+        abort_unless(\App\Support\MigrationPause::request($id), 409,
+            'This migration can no longer be paused. Refresh its details.');
+        $request->session()->flash('operator_notice', 'Pause requested. Wait for the active transfer to stop before resuming.');
+        return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
+    }
+
+    public function resume(Request $request, string $id): RedirectResponse
+    {
+        $this->authorize($request);
+        abort_unless(\App\Support\MigrationPause::resume($id), 409,
+            'This migration is not ready to resume. Refresh its details.');
+        $request->session()->flash('operator_notice', 'Review the saved destination and folders, then run the required checks to resume.');
         return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
     }
 

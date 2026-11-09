@@ -11,7 +11,7 @@
 @foreach (['attention' => ['Needs your attention', 'Review setup, preflight results, or an interrupted migration.', $attention], 'active' => ['Work in progress', 'Queued checks, transfers, and stopping migrations.', $activeJobs]] as $key => [$heading, $description, $items])
 <section class="operator-card overview-panel"><div class="card-heading"><div><h2>{{ $heading }}</h2><p class="field-hint">{{ $description }}</p></div></div>
 @forelse($items as $item)
-<a class="overview-item" href="{{ route('operator.setup', ['id' => $item->id], false) }}"><strong>{{ $item->name ?: 'Unnamed migration' }}</strong><span>{{ $key === 'attention' ? 'Review migration' : ($item->status === 'cancel_requested' ? 'Stopping' : 'View progress') }} →</span></a>
+<a class="overview-item" href="{{ route('operator.setup', ['id' => $item->id], false) }}"><strong>{{ $item->name ?: 'Unnamed migration' }}</strong><span>{{ $key === 'attention' ? 'Review migration' : ($item->status === 'cancel_requested' ? 'Stopping' : ($item->status === 'pause_requested' ? 'Pausing' : 'View progress')) }} →</span></a>
 @empty
 <div class="empty-state"><span class="empty-icon" aria-hidden="true">{{ $key === 'attention' ? '✓' : '⇄' }}</span><h3>{{ $key === 'attention' ? 'You’re all caught up' : 'No active work' }}</h3><p>{{ $key === 'attention' ? 'Migrations that need an operator review will appear here.' : 'Checks and transfers will appear here once queued.' }}</p></div>
 @endforelse

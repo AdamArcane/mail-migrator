@@ -49,7 +49,7 @@ class CancellationWorkerTest(unittest.TestCase):
                         process.kill()
                     process.wait()
 
-    def cleanup(self, *, docker_ok=True, relay_ok=True, cancelling=True):
+    def cleanup(self, *, docker_ok=True, relay_ok=True, cancelling=True, pausing=False):
         with tempfile.TemporaryDirectory() as directory:
             run = pathlib.Path(directory) / 'run'
             run.mkdir()
@@ -69,7 +69,15 @@ python3() {
 }
 artisan() {
     if [[ "$1" == cancel-check ]]; then [[ "$CANCELLING" == true ]]; return; fi
+    if [[ "$1" == pause-check ]]; then [[ "$PAUSING" == true ]]; return; fi
     if [[ "$1" == cancel-ack ]]; then
+        [[ "$CANCELLING" == true ]] || return 1
+        [[ ! -e "$run" ]] || return 1
+        printf 'ack-after-cleanup\\n'
+        return 0
+    fi
+    if [[ "$1" == pause-ack ]]; then
+        [[ "$PAUSING" == true ]] || return 1
         [[ ! -e "$run" ]] || return 1
         printf 'ack-after-cleanup\\n'
         return 0
@@ -81,7 +89,8 @@ cleanup
 if [[ "${cancellation_confirmed:-false}" == true ]]; then printf 'intentional-cancellation\\n'; fi
 [[ -e "$run" ]] && printf 'run-remains\\n' || printf 'run-removed\\n'
 '''
-            env = dict(os.environ, DOCKER_OK=str(docker_ok).lower(), RELAY_OK=str(relay_ok).lower(), CANCELLING=str(cancelling).lower())
+            env = dict(os.environ, DOCKER_OK=str(docker_ok).lower(), RELAY_OK=str(relay_ok).lower(),
+                       CANCELLING=str(cancelling).lower(), PAUSING=str(pausing).lower())
             return subprocess.run(['bash', '-c', script, 'test', str(run)], cwd=ROOT,
                                   env=env, capture_output=True, text=True, timeout=5)
 
@@ -103,3 +112,14 @@ if [[ "${cancellation_confirmed:-false}" == true ]]; then printf 'intentional-ca
                 self.assertIn('run-remains', result.stdout)
                 self.assertNotIn('Cancellation confirmed', result.stdout)
                 self.assertIn('cleanup is incomplete', result.stderr)
+
+    def test_pause_acknowledgement_requires_confirmed_cleanup(self):
+        result = self.cleanup(cancelling=False, pausing=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('run-removed', result.stdout)
+        self.assertIn('Pause confirmed', result.stdout)
+        for options in ({'docker_ok': False}, {'relay_ok': False}):
+            with self.subTest(options=options):
+                result = self.cleanup(cancelling=False, pausing=True, **options)
+                self.assertIn('run-remains', result.stdout)
+                self.assertNotIn('Pause confirmed', result.stdout)

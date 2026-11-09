@@ -49,6 +49,10 @@
         <p>Your migration will start shortly.</p>
     @elseif ($job->status === 'test_running')
         <p>Your messages are being migrated. This page updates automatically.</p>
+    @elseif ($job->status === 'pause_requested')
+        <p>The operator is pausing this migration. This page updates automatically.</p>
+    @elseif ($job->status === 'paused')
+        <p>This migration is paused. Messages already copied remain on the destination. The operator can resume it.</p>
     @elseif ($job->status === 'cancel_requested')
         <p>The operator is stopping this migration. This page updates automatically.</p>
     @elseif ($job->status === 'cancelled')

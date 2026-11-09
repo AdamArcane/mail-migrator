@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\DB;
 
 final class MigrationCancellation
 {
-    public const QUEUED = ['preflight_requested', 'preflight_ready', 'test_requested'];
+    public const QUEUED = ['preflight_requested', 'preflight_ready', 'test_requested', 'paused'];
     public const RUNNING = ['preflight_running', 'test_running'];
 
     public static function request(string $id): bool
@@ -20,12 +20,13 @@ final class MigrationCancellation
             if (in_array($job->status, ['cancel_requested', 'cancelled'], true)) {
                 return true;
             }
-            $running = in_array($job->status, self::RUNNING, true);
+            $pausing = $job->status === 'pause_requested';
+            $running = $pausing || in_array($job->status, self::RUNNING, true);
             if (! $running && ! in_array($job->status, self::QUEUED, true)) {
                 return false;
             }
             $attempt = $running ? DB::table('migration_attempts')->where('id', $job->active_attempt_id)
-                ->where('request_id', $id)->where('status', 'running')->first() : null;
+                ->where('request_id', $id)->where('status', $pausing ? 'pausing' : 'running')->first() : null;
             if ($running && $attempt === null) {
                 return false;
             }
@@ -40,7 +41,7 @@ final class MigrationCancellation
                 return false;
             }
             if ($running) {
-                DB::table('migration_attempts')->where('id', $attempt->id)->where('status', 'running')->update([
+                DB::table('migration_attempts')->where('id', $attempt->id)->where('status', $pausing ? 'pausing' : 'running')->update([
                     'status' => 'cancelling', 'cancel_requested_at' => now(), 'valid_until' => null,
                 ]);
             } else {
