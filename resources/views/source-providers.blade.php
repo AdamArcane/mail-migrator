@@ -4,7 +4,10 @@
 <div class="operator-flow settings-flow">
     <div class="page-heading">
         <div><h2>Source Providers</h2><p>Choose which connection options recipients see on their invitations.</p></div>
-        <a class="button" href="{{ route('admin.sources.imap.new', absolute: false) }}">Add IMAP provider</a>
+        <div class="form-actions">
+            <a class="button" href="{{ route('admin.sources.imap.new', absolute: false) }}">Add IMAP provider</a>
+            <a class="button" href="{{ route('admin.sources.custom-oauth.new', absolute: false) }}">Add OAuth provider</a>
+        </div>
     </div>
     @if(session('operator_notice'))<p class="notice notice-success" role="status">{{ session('operator_notice') }}</p>@endif
     <div class="operator-card table-wrap">
@@ -18,6 +21,14 @@
                         <td><span class="status-pill status-pill--{{ $settings['available'] ? 'ready' : 'neutral' }}">{{ $settings['available'] ? 'Available' : 'Unavailable' }}</span>
                             <span class="settings-table-detail">{{ $settings['saved'] ? 'Saved settings' : ($settings['environment_secret'] ? 'Server environment settings' : 'No client secret configured') }}</span></td>
                         <td><a href="{{ route('admin.sources.oauth.edit', ['provider' => $provider], false) }}" aria-label="Edit {{ $settings['label'] }}">Edit</a></td>
+                    </tr>
+                @endforeach
+                @foreach($customOAuthProfiles as $profile)
+                    <tr>
+                        <th scope="row">{{ $profile->name }}<span class="settings-table-detail">{{ $profile->host }}</span></th>
+                        <td>OAuth over IMAP</td>
+                        <td><span class="status-pill status-pill--{{ $profile->enabled && $customOAuthAvailable ? 'ready' : 'neutral' }}">{{ $profile->enabled ? ($customOAuthAvailable ? 'Available' : 'Unavailable') : 'Disabled' }}</span></td>
+                        <td><a href="{{ route('admin.sources.custom-oauth.edit', ['id' => $profile->id], false) }}" aria-label="Edit {{ $profile->name }}">Edit</a></td>
                     </tr>
                 @endforeach
                 @foreach($imapProfiles as $profile)

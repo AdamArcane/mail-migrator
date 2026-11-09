@@ -45,9 +45,19 @@ final class ClientMigrationController
     {
         $job = $this->authorizedJob($request, $id);
         abort_unless($job->google_oauth, 409);
-        $input = $request->validate(['provider' => ['required', 'string', Rule::in(array_keys(SupportedSourceProviders::labels()))]]);
-
-        return app(SupportedSourceProviders::authorizer($input['provider']))->start($request, $id);
+        $providers = array_keys(SupportedSourceProviders::labels());
+        $original = \App\Support\SourceConnection::retryScope($id)['source_provider'] ?? null;
+        if (is_string($original) && str_starts_with($original, 'oauth-')) {
+            $providers[] = $original;
+        }
+        $input = $request->validate(['provider' => ['required', 'string', Rule::in($providers)]]);
+        $provider = $input['provider'];
+        if (str_starts_with($provider, 'oauth-')) {
+            $profile = \App\Support\CustomOAuthSource::find($provider);
+            abort_unless($profile !== null && ($profile->enabled || $provider === $original), 404);
+            return (new CustomOAuthConsentController($profile))->start($request, $id);
+        }
+        return app(SupportedSourceProviders::authorizer($provider))->start($request, $id);
     }
 
     public function consent(Request $request, string $id, string $provider): Response

@@ -104,7 +104,9 @@ Setup installs and starts the runtime; it cannot supply your account credentials
   Add named IMAP providers here to let recipients connect with just their username
   and password. Fresh installs include AOL Mail, Apple iCloud Mail, Fastmail, and
   Yahoo Mail presets. Use the provider’s app password for these services.
-  Other email (IMAP) remains available for manual server entry.
+  Other email (IMAP) remains available for manual server entry. You can also
+  [add custom OAuth providers](docs/custom-oauth-sources.md) that support OpenID
+  Connect and IMAP XOAUTH2.
 - **Notifications:** SMTP settings and alert recipients are optional and are
   configured through the operator console.
 

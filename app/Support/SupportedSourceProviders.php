@@ -19,6 +19,11 @@ final class SupportedSourceProviders
     public static function labels(): array
     {
         $labels = array_map(fn (array $provider) => $provider['name'], array_filter(self::PROVIDERS, fn (array $provider) => $provider['controller']::enabled()));
+        if (\App\Http\CustomOAuthConsentController::enabled()) {
+            foreach (DB::table('custom_oauth_sources')->where('enabled', true)->orderBy('name')->get(['id', 'name']) as $profile) {
+                $labels[CustomOAuthSource::PREFIX.$profile->id] = $profile->name;
+            }
+        }
         if (isset($labels['imap'])) {
             $fallback = $labels['imap'];
             unset($labels['imap']);

@@ -22,6 +22,8 @@ final class OAuthSettingsController
         }
         return view('source-providers', [
             'providers' => $providers,
+            'customOAuthProfiles' => DB::table('custom_oauth_sources')->orderBy('name')->get(['id', 'name', 'host', 'enabled']),
+            'customOAuthAvailable' => CustomOAuthConsentController::enabled(),
             'imapProfiles' => DB::table('imap_source_profiles')->orderBy('name')->paginate(20),
             'imapAvailable' => ImapSourceController::enabled(),
         ]);

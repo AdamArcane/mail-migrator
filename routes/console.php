@@ -210,7 +210,7 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                 ->where('status', $action === 'claim-google' ? 'awaiting_start' : ($action === 'claim-preflight-google' ? 'preflight_requested' : 'test_requested'))->where('expires_at', '>', $now)
                 ->where(fn ($credentials) => $credentials
                     ->where(fn ($imap) => $imap->where('source_provider', 'imap')->whereNotNull('imap_password'))
-                    ->orWhere(fn ($google) => $google->whereIn('source_provider', ['google', 'microsoft'])->where('google_token_expires_at', '>', $now->copy()->addMinutes(5))));
+                    ->orWhere(fn ($google) => $google->where(fn ($provider) => $provider->whereIn('source_provider', ['google', 'microsoft'])->orWhere('source_provider', 'like', 'oauth-%'))->where('google_token_expires_at', '>', $now->copy()->addMinutes(5))));
             if ($action === 'claim-google') {
                 // The direct runner is reserved for legacy CLI invitations.
                 $claim->where('source_provider', 'google')->whereNull('operator_invitation_token')->whereNull('test_job_scope');

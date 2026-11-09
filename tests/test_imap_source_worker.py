@@ -48,3 +48,11 @@ printf '%s\\n' "${source_auth_args[@]}" "${source_tls_args[@]}"
         self.assertEqual(result.stdout.splitlines(), ['--oauthaccesstoken1', '/source-credentials/access-token', '--ssl1'])
         self.assertNotEqual(self.configure('microsoft', 'imap.gmail.com', 993, 'tls', 'user@example.com').returncode, 0)
         self.assertNotEqual(self.configure('microsoft', 'outlook.office365.com', 143, 'starttls', 'user@example.com').returncode, 0)
+
+    def test_custom_oauth_uses_private_token_file_and_tls(self):
+        provider = 'oauth-12345678-1234-4234-8234-123456789abc'
+        result = self.configure(provider, 'imap.example.com', 993, 'tls', 'user@example.com')
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.splitlines(), ['--oauthaccesstoken1', '/source-credentials/access-token', '--ssl1'])
+        self.assertNotEqual(self.configure(provider, 'imap.example.com', 143, 'starttls', 'user@example.com').returncode, 0)
+        self.assertNotEqual(self.configure('oauth-invalid', 'imap.example.com', 993, 'tls', 'user@example.com').returncode, 0)

@@ -56,7 +56,7 @@ final class GoogleCredentials
     private static function eligible(string $id, ?string $attempt): Builder
     {
         $query = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
-            ->whereIn('source_provider', ['google', 'microsoft'])->where('expires_at', '>', now())->whereColumn('expected_source_email', 'google_authorized_email');
+            ->where(fn ($provider) => $provider->whereIn('source_provider', ['google', 'microsoft'])->orWhere('source_provider', 'like', 'oauth-%'))->where('expires_at', '>', now())->whereColumn('expected_source_email', 'google_authorized_email');
         if ($attempt === null) {
             return $query->whereIn('status', ['awaiting_start', 'test_requested', 'preflight_requested', 'preflight_ready', 'test_failed', 'preflight_failed']);
         }
@@ -93,27 +93,47 @@ final class GoogleCredentials
         $microsoft = $job->source_provider === 'microsoft';
         $provider = SourceConnection::label($job);
         try {
-            $settings = OAuthSettings::get($microsoft ? 'microsoft' : 'google');
-            if ($microsoft && ! MicrosoftOAuth::configured($settings)) {
-                throw new TokenRefreshFailure(false, $provider);
+            $custom = SourceConnection::isCustomOAuth($job) ? CustomOAuthSource::find($job->source_provider) : null;
+            if (SourceConnection::isCustomOAuth($job) && $custom === null) {
+                throw new TokenRefreshFailure(true, $provider);
             }
-            $response = Http::asForm()->timeout(12)->withoutRedirecting()->post($microsoft ? MicrosoftOAuth::endpoint('token', $settings) : 'https://oauth2.googleapis.com/token', [
-                'client_id' => $settings['client_id'], 'client_secret' => $settings['client_secret'],
-                'grant_type' => 'refresh_token', 'refresh_token' => Crypt::decryptString($job->google_refresh_token),
-            ] + ($microsoft ? ['scope' => MicrosoftOAuth::SCOPE] : []));
+            if ($custom !== null) {
+                $response = CustomOAuthSource::request($custom->token_url)->asForm()->post($custom->token_url, [
+                    'client_id' => $custom->client_id,
+                    'client_secret' => Crypt::decryptString($custom->client_secret),
+                    'grant_type' => 'refresh_token',
+                    'refresh_token' => Crypt::decryptString($job->google_refresh_token),
+                ]);
+            } else {
+                $settings = OAuthSettings::get($microsoft ? 'microsoft' : 'google');
+                if ($microsoft && ! MicrosoftOAuth::configured($settings)) {
+                    throw new TokenRefreshFailure(false, $provider);
+                }
+                $response = Http::asForm()->timeout(12)->withoutRedirecting()->post($microsoft ? MicrosoftOAuth::endpoint('token', $settings) : 'https://oauth2.googleapis.com/token', [
+                    'client_id' => $settings['client_id'], 'client_secret' => $settings['client_secret'],
+                    'grant_type' => 'refresh_token', 'refresh_token' => Crypt::decryptString($job->google_refresh_token),
+                ] + ($microsoft ? ['scope' => MicrosoftOAuth::SCOPE] : []));
+            }
             if (! $response->successful()) {
                 throw new TokenRefreshFailure($response->json('error') === 'invalid_grant', $provider);
             }
             $token = $response->json();
             if (! is_string($token['access_token'] ?? null) || ! preg_match('/^\S+$/D', $token['access_token'])
                 || ! is_int($token['expires_in'] ?? null) || $token['expires_in'] <= 60
+                || ($custom !== null && ! CustomOAuthSource::validAccessToken($token['access_token']))
                 || ($microsoft ? ! MicrosoftOAuth::hasMailScope($token['scope'] ?? null)
-                    : (isset($token['scope']) && (! is_string($token['scope']) || ! in_array('https://mail.google.com/', explode(' ', $token['scope']), true))))
+                    : ($custom === null && isset($token['scope']) && (! is_string($token['scope']) || ! in_array('https://mail.google.com/', explode(' ', $token['scope']), true))))
                 || (isset($token['refresh_token']) && (! is_string($token['refresh_token']) || ! preg_match('/^\S+$/D', $token['refresh_token'])))
                 || (isset($token['refresh_token_expires_in']) && (! is_int($token['refresh_token_expires_in']) || $token['refresh_token_expires_in'] <= 0))) {
                 throw new TokenRefreshFailure(true);
             }
-            if (! $microsoft) {
+            if ($custom !== null) {
+                $identity = CustomOAuthSource::identity($custom, $token['access_token']);
+                if ($identity === null || $identity['subject'] !== $job->oauth_subject
+                    || ! SourceMailbox::matches($job->google_authorized_email, $identity['email'])) {
+                    throw new TokenRefreshFailure(true, $provider);
+                }
+            } elseif (! $microsoft) {
                 $identity = Http::withToken($token['access_token'])->timeout(12)->withoutRedirecting()->get('https://openidconnect.googleapis.com/v1/userinfo');
                 if (! $identity->successful()) {
                     throw new TokenRefreshFailure(false);

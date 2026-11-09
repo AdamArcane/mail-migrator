@@ -16,11 +16,18 @@ Route::get('/oauth/google/callback', [GoogleConsentController::class, 'callback'
 
 Route::get('/oauth/microsoft/callback', [App\Http\MicrosoftConsentController::class, 'callback'])->name('microsoft.callback');
 
+Route::get('/oauth/custom/{provider}/callback', function (\Illuminate\Http\Request $request, string $provider) {
+    $profile = \App\Support\CustomOAuthSource::find('oauth-'.$provider);
+    abort_if($profile === null, 404);
+    return (new \App\Http\CustomOAuthConsentController($profile))->callback($request);
+})->whereUuid('provider')->name('custom-oauth.callback');
+
 Route::prefix('migration/{id}')->where(['id' => '[0-9a-f-]{36}'])->group(function (): void {
     Route::get('/', [ClientMigrationController::class, 'status'])->name('migration.status');
     Route::get('/imap', [ImapSourceController::class, 'form'])->name('imap.form');
     Route::post('/imap', [ImapSourceController::class, 'save'])->name('imap.save');
     Route::post('/google', [GoogleConsentController::class, 'start'])->name('google.start');
+    Route::get('/oauth/continue', fn (\Illuminate\Http\Request $request, string $id) => \App\Http\CustomOAuthConsentController::continuation($request, $id))->name('custom-oauth.continue');
     Route::post('/authorize', [ClientMigrationController::class, 'authorizeProvider'])->name('migration.provider.authorize');
     Route::get('/mock/{provider}', [ClientMigrationController::class, 'consent'])
         ->whereIn('provider', array_keys(ClientMigrationController::PROVIDERS))
@@ -51,6 +58,9 @@ Route::get('/operator/settings/source-providers/oauth/{provider}/edit', [App\Htt
 Route::get('/operator/settings/source-providers/imap/new', [App\Http\ImapSourceProfilesController::class, 'form'])->name('admin.sources.imap.new');
 Route::get('/operator/settings/source-providers/imap/{id}/edit', [App\Http\ImapSourceProfilesController::class, 'form'])->whereUuid('id')->name('admin.sources.imap.edit');
 Route::post('/operator/settings/source-providers/imap/{id?}', [App\Http\ImapSourceProfilesController::class, 'save'])->whereUuid('id')->name('admin.sources.imap.save');
+Route::get('/operator/settings/source-providers/custom-oauth/new', [App\Http\CustomOAuthProfilesController::class, 'form'])->name('admin.sources.custom-oauth.new');
+Route::get('/operator/settings/source-providers/custom-oauth/{id}/edit', [App\Http\CustomOAuthProfilesController::class, 'form'])->whereUuid('id')->name('admin.sources.custom-oauth.edit');
+Route::post('/operator/settings/source-providers/custom-oauth/{id?}', [App\Http\CustomOAuthProfilesController::class, 'save'])->whereUuid('id')->name('admin.sources.custom-oauth.save');
 Route::get('/operator/settings/oauth', [App\Http\OAuthSettingsController::class, 'index'])->name('admin.oauth');
 Route::post('/operator/settings/oauth/{provider}', [App\Http\OAuthSettingsController::class, 'save'])->whereIn('provider', ['google', 'microsoft'])->name('admin.oauth.save');
 Route::get('/operator/settings', [AdminSettingsController::class, 'index'])->name('admin.settings');

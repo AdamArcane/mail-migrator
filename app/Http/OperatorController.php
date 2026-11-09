@@ -253,8 +253,9 @@ final class OperatorController
             'destination_host' => $adding ? strtolower($input['host']) : ($account->host ?? $destinations[$input['destination']]),
             'folders' => $input['folders'],
         ];
-        if (SourceConnection::isImap($connection) && $scope['destination_host'] === $connection->imap_host
-            && $scope['destination'] === $connection->imap_login) {
+        if (($scope['source_host'] ?? null) === $scope['destination_host']
+            && (SourceConnection::isImap($connection) ? $scope['destination'] === $scope['source']
+                : SourceMailbox::matches($scope['source'], $scope['destination']))) {
             throw \Illuminate\Validation\ValidationException::withMessages(['destination' => 'Choose a different destination mailbox. The source and destination are the same account.']);
         }
         $encrypted = null;
@@ -412,6 +413,13 @@ final class OperatorController
             return $cached['mailboxes'];
         }
         try {
+            if (SourceConnection::isCustomOAuth($connection)) {
+                $profile = \App\Support\CustomOAuthSource::find($connection->source_provider);
+                if ($profile === null) {
+                    throw new \RuntimeException('Source provider unavailable.');
+                }
+                $imap = new \App\Support\CustomOAuthImapFolders($profile->host);
+            }
             $folders = SourceConnection::isImap($connection)
                 ? app(\App\Support\GenericImapFolders::class)->discover($connection->imap_host, $connection->imap_login, Crypt::decryptString($connection->imap_password), (int) $connection->imap_port, $connection->imap_security)
                 : (($connection->source_provider ?? 'google') === 'microsoft'
