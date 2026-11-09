@@ -255,6 +255,19 @@
             @endif
         @endif
     </section>
+    <section class="operator-card form-card" aria-labelledby="connection-checks-heading">
+        <h2 id="connection-checks-heading">IMAP connection checks</h2>
+        <p class="field-hint">Recent invitation connection attempts. Only the server, connection type and safe result are saved; passwords and server responses are never shown here.</p>
+        @forelse ($connectionEvents as $event)
+            <div class="connection-check">
+                <p><strong>{{ $event->outcome === 'connected' ? 'Connected' : 'Failed' }}</strong> · {{ $event->created_at }} UTC</p>
+                <p>{{ $event->host }} · {{ strtoupper($event->security) }} · Port {{ $event->port }}</p>
+                @if ($event->outcome === 'failed')<p>{{ \App\Support\SourceConnectionDiagnostic::guidance($event->reason) }}</p>@endif
+            </div>
+        @empty
+            <p>No IMAP connection checks have been recorded yet.</p>
+        @endforelse
+    </section>
     <section class="operator-card form-card attempt-history" data-attempt-history aria-labelledby="attempt-heading">
             <h2 id="attempt-heading">Attempt history</h2>
             @forelse ($attempts as $attempt)

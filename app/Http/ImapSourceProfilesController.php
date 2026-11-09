@@ -3,6 +3,7 @@
 namespace App\Http;
 
 use App\Support\ImapEndpoint;
+use App\Support\SourceProviderInstructions;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +19,8 @@ final class ImapSourceProfilesController
         $profile = $id === null ? null : DB::table('imap_source_profiles')->where('id', $id)->first();
         abort_if($id !== null && $profile === null, 404);
 
-        return view('imap-profile-edit', ['profile' => $profile]);
+        return view('imap-profile-edit', ['profile' => $profile,
+            'instructions' => $profile ? SourceProviderInstructions::get('imap-'.$profile->id) : null]);
     }
 
     public function save(Request $request, ?string $id = null): RedirectResponse
@@ -43,7 +45,10 @@ final class ImapSourceProfilesController
         }
         $values = ['name' => $input['name'], 'host' => $host, 'security' => $input['security'], 'enabled' => (bool) $input['enabled']];
         if ($id === null) {
-            DB::table('imap_source_profiles')->insert(['id' => (string) Str::uuid()] + $values);
+            $id = (string) Str::uuid();
+            DB::table('imap_source_profiles')->insert(['id' => $id] + $values);
+            return redirect()->route('admin.sources.imap.edit', ['id' => $id], 303)
+                ->with('operator_notice', 'IMAP provider saved. Add recipient connection instructions below.');
         } else {
             DB::table('imap_source_profiles')->where('id', $id)->update($values);
         }

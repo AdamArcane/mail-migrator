@@ -16,20 +16,36 @@ class GenericImapFolders extends GoogleImapFolders
         $socket = $this->connectEndpoint($host, $address, $port, $security);
         $deadline = microtime(true) + 15;
         try {
-            if (! preg_match('/^\* OK(?: |$)/i', $this->readLine($socket, $deadline))) {
-                throw new \RuntimeException('IMAP server did not accept the connection.');
+            try {
+                if (! preg_match('/^\* OK(?: |$)/i', $this->readLine($socket, $deadline))) {
+                    throw new \RuntimeException();
+                }
+            } catch (\RuntimeException) {
+                throw new \RuntimeException('IMAP server did not complete greeting.');
             }
             if ($security === 'starttls') {
-                $this->send($socket, 'A0 STARTTLS');
-                $this->complete($socket, 'A0', $deadline);
-                $this->setReadTimeout($socket, $deadline);
-                if (! $this->enableTls($socket)) throw new \RuntimeException('IMAP encryption failed.');
+                try {
+                    $this->send($socket, 'A0 STARTTLS');
+                    $this->complete($socket, 'A0', $deadline);
+                    $this->setReadTimeout($socket, $deadline);
+                    if (! $this->enableTls($socket)) throw new \RuntimeException();
+                } catch (\RuntimeException) {
+                    throw new \RuntimeException('IMAP STARTTLS check failed.');
+                }
             }
             // No credentials are sent until encryption and certificate checks succeed.
             $quote = fn (string $value) => '"'.strtr($value, ['\\' => '\\\\', '"' => '\\"']).'"';
-            $this->send($socket, 'A1 LOGIN '.$quote($login).' '.$quote($password));
-            $this->complete($socket, 'A1', $deadline);
-            return $this->listFolders($socket, $deadline);
+            try {
+                $this->send($socket, 'A1 LOGIN '.$quote($login).' '.$quote($password));
+                $this->complete($socket, 'A1', $deadline);
+            } catch (\RuntimeException) {
+                throw new \RuntimeException('IMAP login check failed.');
+            }
+            try {
+                return $this->listFolders($socket, $deadline);
+            } catch (\RuntimeException) {
+                throw new \RuntimeException('IMAP folder listing failed.');
+            }
         } finally {
             fclose($socket);
         }

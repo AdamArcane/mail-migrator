@@ -141,6 +141,31 @@ final class ImapSourceTest extends TestCase
             ->assertSessionHasErrors('source_connection')->assertSessionMissing('_old_input.source_password');
         $this->get('/migration/'.$job->id.'/imap')->assertOk()->assertDontSee('PRIVATE SERVER TRANSCRIPT')->assertDontSee($this->details()['source_password']);
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'awaiting_authorization', 'imap_password' => null]);
+        $this->assertDatabaseHas('source_connection_events', ['request_id' => $job->id, 'outcome' => 'failed', 'reason' => 'unknown']);
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()
+            ->assertSee('IMAP connection checks')->assertSee('could identify a safe reason')
+            ->assertDontSee('PRIVATE SERVER TRANSCRIPT')->assertDontSee($this->details()['source_password']);
+    }
+
+    public function test_operator_sees_a_safe_reason_for_a_failed_connection_and_a_later_success(): void
+    {
+        $job = $this->invitation();
+        $nonce = $this->begin($job);
+        $this->mock(GenericImapFolders::class)->shouldReceive('discover')->once()
+            ->andThrow(new \RuntimeException('IMAP login check failed.'));
+        $this->post('/migration/'.$job->id.'/imap', $nonce + $this->details())
+            ->assertSessionHasErrors('source_connection');
+        $this->assertDatabaseHas('source_connection_events', [
+            'request_id' => $job->id, 'host' => 'imap.example.com', 'port' => 993,
+            'security' => 'tls', 'outcome' => 'failed', 'reason' => 'login_failed',
+        ]);
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()
+            ->assertSee('The server did not complete the login check.')
+            ->assertDontSee($this->details()['source_password']);
+        $this->mock(GenericImapFolders::class)->shouldReceive('discover')->once()->andReturn(self::FOLDERS);
+        $this->post('/migration/'.$job->id.'/imap', ['connection_nonce' => session('imap_flow.nonce')] + $this->details())
+            ->assertStatus(303);
+        $this->assertDatabaseHas('source_connection_events', ['request_id' => $job->id, 'outcome' => 'connected', 'reason' => null]);
     }
 
     public function test_another_recipient_and_replayed_connection_forms_cannot_replace_credentials(): void
@@ -272,9 +297,11 @@ final class ImapSourceTest extends TestCase
     {
         $settings = '/operator/settings/source-providers';
         $this->signInOperator();
-        $this->post($settings.'/imap', ['name' => 'Company Mail', 'host' => 'IMAP.example.com', 'security' => 'tls', 'enabled' => 1])
-            ->assertRedirect($settings);
+        $created = $this->post($settings.'/imap', ['name' => 'Company Mail', 'host' => 'IMAP.example.com', 'security' => 'tls', 'enabled' => 1])
+            ->assertStatus(303);
         $profile = DB::table('imap_source_profiles')->where('name', 'Company Mail')->first();
+        $created->assertRedirect($settings.'/imap/'.$profile->id.'/edit');
+        $this->get($settings.'/imap/'.$profile->id.'/edit')->assertSee('Recipient connection instructions');
         $this->get($settings)->assertOk()->assertSee('aria-label="Source providers"', false)->assertSee('Company Mail')->assertDontSee('name="oauth_client_secret"', false)
             ->assertSee('Google')->assertSee('Microsoft 365')->assertSee('Other email (IMAP)');
         $this->get($settings.'/imap/new')->assertOk()->assertSee('Add custom IMAP provider');

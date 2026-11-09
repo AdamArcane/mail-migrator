@@ -5,6 +5,8 @@ namespace App\Http;
 use App\Support\GenericImapFolders;
 use App\Support\ImapEndpoint;
 use App\Support\SourceConnection;
+use App\Support\SourceConnectionDiagnostic;
+use App\Support\SourceProviderInstructions;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -72,6 +74,7 @@ final class ImapSourceController
         $profileName = $job->imap_profile_id === null ? null
             : DB::table('imap_source_profiles')->where('id', $job->imap_profile_id)->value('name');
         return response()->view('imap-source', ['id' => $id, 'connection' => $job, 'profileName' => $profileName,
+            'providerInstructions' => SourceProviderInstructions::get($job->imap_profile_id ? 'imap-'.$job->imap_profile_id : 'imap'),
             'retryScope' => SourceConnection::retryScope($id), 'nonce' => $flow['nonce']], headers: ['Cache-Control' => 'no-store']);
     }
 
@@ -113,11 +116,13 @@ final class ImapSourceController
         abort_unless($changed === 1, 409, 'This connection form has already been used or replaced.');
         try {
             $folders = $imap->discover($host, $input['source_login'], $input['source_password'], $port, $input['source_security']);
-        } catch (\RuntimeException) {
+        } catch (\RuntimeException $error) {
             $nonce = bin2hex(random_bytes(32));
             $changed = $this->eligible($id)->where('source_provider', 'imap')->where('status', 'awaiting_authorization')
                 ->where('imap_state_hash', $claim)->update(['imap_state_hash' => hash('sha256', $nonce)]);
             abort_unless($changed === 1, 409, 'The connection changed. Reopen the invitation.');
+            SourceConnectionDiagnostic::record($id, $job->imap_profile_id, $host, $port,
+                $input['source_security'], 'failed', SourceConnectionDiagnostic::reason($error));
             $request->session()->put('imap_flow', ['id' => $id, 'nonce' => $nonce, 'expires' => now()->addMinutes(10)->timestamp]);
             throw ValidationException::withMessages(['source_connection' => 'Could not connect securely to this mailbox. Check the server, connection type, username and password. Your provider may require an app password.']);
         }
@@ -130,6 +135,7 @@ final class ImapSourceController
                 'source_folders' => json_encode(['mailboxes' => $folders], JSON_THROW_ON_ERROR), 'updated_at' => now(),
             ]);
         abort_unless($changed === 1, 409, 'The connection changed. Reopen the invitation.');
+        SourceConnectionDiagnostic::record($id, $job->imap_profile_id, $host, $port, $input['source_security'], 'connected');
         $request->session()->forget('imap_flow');
         return new RedirectResponse(route('migration.status', ['id' => $id], false), 303);
     }

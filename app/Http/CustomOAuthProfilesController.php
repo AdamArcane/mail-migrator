@@ -4,6 +4,7 @@ namespace App\Http;
 
 use App\Support\CustomOAuthSource;
 use App\Support\ImapEndpoint;
+use App\Support\SourceProviderInstructions;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -18,7 +19,8 @@ final class CustomOAuthProfilesController
     public function form(?string $id = null): View
     {
         $profile = $id === null ? null : $this->profile($id);
-        return view('custom-oauth-edit', ['profile' => $profile]);
+        return view('custom-oauth-edit', ['profile' => $profile,
+            'instructions' => $profile ? SourceProviderInstructions::get('oauth-'.$profile->id) : null]);
     }
 
     public function save(Request $request, ?string $id = null): RedirectResponse

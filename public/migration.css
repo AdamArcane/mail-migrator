@@ -289,6 +289,16 @@ body.workspace-ui { padding: 0; background: var(--canvas); color: var(--ink); fo
 .recipient-status-card { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 18px; }
 .recipient-status-card h2 { margin-top: 0; }
 .recipient-note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.source-instructions-editor .markdown-editor-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+.source-instructions-editor .markdown-editor-toolbar button { min-height: 36px; }
+.source-instructions-editor textarea { min-height: 180px; }
+.markdown-preview, .provider-instructions { overflow-wrap: anywhere; }
+.markdown-preview { min-height: 100px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 8px; background: #fff; margin-bottom: 18px; }
+.provider-instructions { padding: 16px 18px; margin: 18px 0; border: 1px solid var(--line); border-radius: 8px; background: #f8fafc; }
+.provider-instructions h3 { margin-top: 0; }
+.provider-instructions a { text-decoration: underline; }
+.markdown-preview > :first-child, .provider-instructions > :first-child { margin-top: 0; }
+.markdown-preview > :last-child, .provider-instructions > :last-child { margin-bottom: 0; }
 .recipient-status-card details { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 16px; font-size: .875rem; }
 .recipient-status-card summary { cursor: pointer; color: var(--brand); }
 .recipient-form { margin-top: 24px; }

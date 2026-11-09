@@ -43,7 +43,7 @@
                     <th scope="row">Other email (IMAP)</th>
                     <td>Recipient enters server settings</td>
                     <td><span class="status-pill status-pill--{{ $imapAvailable ? 'ready' : 'neutral' }}">{{ $imapAvailable ? 'Available' : 'Requires HTTPS' }}</span></td>
-                    <td>Built-in fallback</td>
+                    <td><a href="{{ route('admin.sources.imap.fallback', absolute: false) }}" aria-label="Edit Other email (IMAP) instructions">Edit instructions</a></td>
                 </tr>
             </tbody>
         </table>

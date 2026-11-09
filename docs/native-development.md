@@ -75,6 +75,10 @@ The launcher records process identity and owns a single-instance lock under
 `storage/framework/runtime`. Logs are `storage/logs/dev.log` for detached launcher
 messages and `storage/logs/dev-workers.log` for queue/scheduler output. Web request
 URLs are not logged by the launcher, protecting bearer invitation and OAuth URLs.
+The operator migration details page shows the ten most recent IMAP invitation
+connection checks, including a safe failure category and the server settings
+used. It does not store passwords or raw server responses. Checks made before
+this history was added cannot be recovered from these logs.
 
 ## Native runtime dependencies
 

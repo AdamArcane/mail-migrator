@@ -57,11 +57,15 @@ Route::post('/operator/settings/users/{id}/password', [App\Http\OperatorUsersCon
 Route::get('/operator/settings/source-providers', [App\Http\OAuthSettingsController::class, 'index'])->name('admin.sources');
 Route::get('/operator/settings/source-providers/oauth/{provider}/edit', [App\Http\OAuthSettingsController::class, 'edit'])->whereIn('provider', ['google', 'microsoft'])->name('admin.sources.oauth.edit');
 Route::get('/operator/settings/source-providers/imap/new', [App\Http\ImapSourceProfilesController::class, 'form'])->name('admin.sources.imap.new');
+Route::get('/operator/settings/source-providers/imap/instructions', [App\Http\SourceProviderInstructionsController::class, 'fallback'])->name('admin.sources.imap.fallback');
 Route::get('/operator/settings/source-providers/imap/{id}/edit', [App\Http\ImapSourceProfilesController::class, 'form'])->whereUuid('id')->name('admin.sources.imap.edit');
 Route::post('/operator/settings/source-providers/imap/{id?}', [App\Http\ImapSourceProfilesController::class, 'save'])->whereUuid('id')->name('admin.sources.imap.save');
 Route::get('/operator/settings/source-providers/custom-oauth/new', [App\Http\CustomOAuthProfilesController::class, 'form'])->name('admin.sources.custom-oauth.new');
 Route::get('/operator/settings/source-providers/custom-oauth/{id}/edit', [App\Http\CustomOAuthProfilesController::class, 'form'])->whereUuid('id')->name('admin.sources.custom-oauth.edit');
 Route::post('/operator/settings/source-providers/custom-oauth/{id?}', [App\Http\CustomOAuthProfilesController::class, 'save'])->whereUuid('id')->name('admin.sources.custom-oauth.save');
+Route::post('/operator/settings/source-providers/instructions/preview', [App\Http\SourceProviderInstructionsController::class, 'preview'])->name('admin.sources.instructions.preview');
+Route::post('/operator/settings/source-providers/instructions/{provider}', [App\Http\SourceProviderInstructionsController::class, 'save'])
+    ->where('provider', '(?:google|microsoft|imap|imap-[0-9a-f-]{36}|oauth-[0-9a-f-]{36})')->name('admin.sources.instructions.save');
 Route::get('/operator/settings/oauth', [App\Http\OAuthSettingsController::class, 'index'])->name('admin.oauth');
 Route::post('/operator/settings/oauth/{provider}', [App\Http\OAuthSettingsController::class, 'save'])->whereIn('provider', ['google', 'microsoft'])->name('admin.oauth.save');
 Route::get('/operator/settings', [AdminSettingsController::class, 'index'])->name('admin.settings');

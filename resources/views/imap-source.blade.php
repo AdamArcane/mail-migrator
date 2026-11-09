@@ -4,6 +4,12 @@
     <p class="eyebrow">CONNECT YOUR MAILBOX</p>
     <h1>{{ $profileName ? 'Connect your '.$profileName.' mailbox' : 'Connect your IMAP mailbox' }}</h1>
     <p>{{ $connection->imap_profile_id ? 'Enter your mailbox username and password.' : 'Enter the IMAP settings from your current email provider.' }} This only checks the connection. Arcane Tech must review and approve the migration before any messages are copied.</p>
+    @if ($providerInstructions)
+        <section class="provider-instructions" aria-label="Connection instructions">
+            <h2>Before connecting</h2>
+            {!! \App\Support\SourceProviderInstructions::render($providerInstructions) !!}
+        </section>
+    @endif
     @if ($retryScope)
         <p>Resume the original mailbox: <strong>{{ $retryScope['source'] }}</strong> on <strong>{{ $retryScope['source_host'] }}</strong>. Enter its current password below.</p>
     @endif

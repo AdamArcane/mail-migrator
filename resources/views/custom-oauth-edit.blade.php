@@ -9,7 +9,7 @@
         @if($profile)
             <p>Redirect URI <code>{{ \App\Support\CustomOAuthSource::callbackUrl($profile) }}</code></p>
         @else
-            <p>Save the provider to get its redirect URI. Register that URI with the provider before enabling it.</p>
+            <p>Save the provider to get its redirect URI and add recipient connection instructions. Register that URI with the provider before enabling it.</p>
         @endif
         @if(session('operator_notice'))<p class="notice notice-success" role="status">{{ session('operator_notice') }}</p>@endif
         @if($errors->any())
@@ -44,5 +44,8 @@
             <button class="button" type="submit">Save OAuth provider</button>
         </form>
     </section>
+    @if ($profile)
+        @include('source-provider-instructions-editor', ['instructionsProvider' => 'oauth-'.$profile->id, 'instructionsMarkdown' => $instructions])
+    @endif
 </div>
 @endsection

@@ -4,6 +4,7 @@ namespace Tests;
 
 use App\Support\GenericImapFolders;
 use App\Support\ImapEndpoint;
+use App\Support\SourceConnectionDiagnostic;
 use PHPUnit\Framework\TestCase;
 
 final class GenericImapFoldersTest extends TestCase
@@ -50,5 +51,19 @@ final class GenericImapFoldersTest extends TestCase
             $this->assertStringNotContainsString('LOGIN', $commands);
             $this->assertStringNotContainsString('private-password', $commands);
         } finally { fclose($server); }
+    }
+
+    public function test_login_rejection_is_classified_without_retaining_the_server_response(): void
+    {
+        [$service, $server] = $this->service("* OK ready\r\nA1 NO private server details\r\n");
+        try {
+            $service->discover('imap.example.com', 'CaseUser', 'private-password');
+            $this->fail('Rejected login was accepted.');
+        } catch (\RuntimeException $error) {
+            $this->assertSame('login_failed', SourceConnectionDiagnostic::reason($error));
+            $this->assertStringNotContainsString('private server details', $error->getMessage());
+        } finally {
+            fclose($server);
+        }
     }
 }

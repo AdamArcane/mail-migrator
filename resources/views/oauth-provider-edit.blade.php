@@ -34,5 +34,6 @@
             <button class="button" type="submit">Save {{ $settings['label'] }}</button>
         </form>
     </section>
+    @include('source-provider-instructions-editor', ['instructionsProvider' => $provider, 'instructionsMarkdown' => $instructions])
 </div>
 @endsection

@@ -3,6 +3,7 @@
 namespace App\Http;
 
 use App\Support\SupportedSourceProviders;
+use App\Support\SourceProviderInstructions;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -33,12 +34,18 @@ final class ClientMigrationController
     public function status(Request $request, string $id): Response
     {
         $job = $this->authorizedJob($request, $id);
+        $supportedProviders = SupportedSourceProviders::labels();
+        $selectedProvider = $job->imap_profile_id ? 'imap-'.$job->imap_profile_id : $job->source_provider;
+        $markdown = SourceProviderInstructions::forProviders(array_values(array_unique([
+            ...array_keys($supportedProviders), $selectedProvider, $job->source_provider,
+        ])));
         return response()->view('client', [
             'job' => $job,
             'progress' => \App\Support\MigrationProgress::forRequest($id),
             'providers' => self::PROVIDERS,
             'provider' => null,
-            'supportedProviders' => SupportedSourceProviders::labels(),
+            'supportedProviders' => $supportedProviders,
+            'providerInstructions' => $markdown,
             'retrySource' => $job->google_oauth ? \App\Support\SourceMailbox::retrySource($id) : null,
         ]);
     }

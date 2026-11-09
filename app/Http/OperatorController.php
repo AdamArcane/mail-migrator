@@ -128,6 +128,7 @@ final class OperatorController
         return response()->view('operator-setup', [
             'progress' => \App\Support\MigrationProgress::forRequest($id),
             'attempts' => DB::table('migration_attempts')->where('request_id', $id)->orderByDesc('started_at')->get(),
+            'connectionEvents' => DB::table('source_connection_events')->where('request_id', $id)->latest('created_at')->orderByDesc('id')->limit(10)->get(),
             'job' => $job,
             'retryScope' => $retryScope,
             'scope' => $retryScope ?? TestJobScope::decode($job->test_job_scope),

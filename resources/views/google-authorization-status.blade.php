@@ -2,6 +2,7 @@
     $retrySource = $retrySource ?? null;
     $recipientStatus = \App\Support\RecipientStatus::for($job);
     $selectedProvider = isset($job->imap_profile_id) ? 'imap-'.$job->imap_profile_id : $job->source_provider;
+    $instructionProviders = $retrySource ? [$selectedProvider => \App\Support\SourceConnection::label($job)] : $supportedProviders;
     $changeable = $recipientStatus['connected'] && $retrySource === null
         && in_array($job->status, ['awaiting_start', 'test_requested', 'preflight_requested', 'preflight_ready', 'preflight_failed'], true);
 @endphp
@@ -25,13 +26,21 @@
         @else
             <div class="form-field">
                 <label for="source-provider">Source provider</label>
-                <select id="source-provider" name="provider" required>
+                <select id="source-provider" name="provider" data-source-provider required>
                     @foreach ($supportedProviders as $key => $label)
                         <option value="{{ $key }}" @selected($key === $selectedProvider)>{{ $label }}</option>
                     @endforeach
                 </select>
             </div>
         @endif
+        @foreach ($instructionProviders as $key => $label)
+            @if (! empty($providerInstructions[$key]))
+                <div class="provider-instructions" data-provider-instructions="{{ $key }}" @if ($key !== $selectedProvider && count($supportedProviders) > 1 && ! $retrySource) hidden @endif>
+                    <h3>Before connecting {{ $label }}</h3>
+                    {!! \App\Support\SourceProviderInstructions::render($providerInstructions[$key]) !!}
+                </div>
+            @endif
+        @endforeach
         <button type="submit">{{ $changeable ? 'Change mailbox' : ($retrySource ? 'Reconnect '.\App\Support\SourceConnection::label($job).' mailbox' : 'Continue') }}</button>
     </form>
     @if ($changeable)</details>@endif

@@ -3,6 +3,7 @@
 namespace App\Http;
 
 use App\Support\OAuthSettings;
+use App\Support\SourceProviderInstructions;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -31,7 +32,8 @@ final class OAuthSettingsController
 
     public function edit(string $provider): View
     {
-        return view('oauth-provider-edit', ['provider' => $provider, 'settings' => $this->settings($provider)]);
+        return view('oauth-provider-edit', ['provider' => $provider, 'settings' => $this->settings($provider),
+            'instructions' => SourceProviderInstructions::get($provider)]);
     }
 
     private function settings(string $provider): array

@@ -84,4 +84,5 @@
             <p class="recipient-note-text">{{ $job->recipient_note }}</p>
         </section>
     @endif
+    <script src="/source-provider-instructions.js" defer></script>
 @endsection
