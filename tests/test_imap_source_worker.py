@@ -41,3 +41,10 @@ printf '%s\\n' "${source_auth_args[@]}" "${source_tls_args[@]}"
         self.assertIn('--oauthaccesstoken1', result.stdout)
         self.assertNotEqual(self.configure('google', 'other.example.com', 993, 'tls', 'user@example.com').returncode, 0)
         self.assertNotEqual(self.configure('unknown', 'imap.example.com', 993, 'tls', 'CaseUser').returncode, 0)
+
+    def test_exchange_oauth_is_restricted_to_the_exchange_tls_endpoint(self):
+        result = self.configure('microsoft', 'outlook.office365.com', 993, 'tls', 'user@example.com')
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.splitlines(), ['--oauthaccesstoken1', '/source-credentials/access-token', '--ssl1'])
+        self.assertNotEqual(self.configure('microsoft', 'imap.gmail.com', 993, 'tls', 'user@example.com').returncode, 0)
+        self.assertNotEqual(self.configure('microsoft', 'outlook.office365.com', 143, 'starttls', 'user@example.com').returncode, 0)

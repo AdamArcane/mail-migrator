@@ -14,6 +14,8 @@ Route::get('/invite/{token}', [ClientMigrationController::class, 'invite'])
 
 Route::get('/oauth/google/callback', [GoogleConsentController::class, 'callback'])->name('google.callback');
 
+Route::get('/oauth/microsoft/callback', [App\Http\MicrosoftConsentController::class, 'callback'])->name('microsoft.callback');
+
 Route::prefix('migration/{id}')->where(['id' => '[0-9a-f-]{36}'])->group(function (): void {
     Route::get('/', [ClientMigrationController::class, 'status'])->name('migration.status');
     Route::get('/imap', [ImapSourceController::class, 'form'])->name('imap.form');
@@ -31,8 +33,19 @@ Route::prefix('migration/{id}')->where(['id' => '[0-9a-f-]{36}'])->group(functio
 Route::get('/embed/{token}', EmbeddedInvitationController::class)
     ->where('token', '[a-f0-9]{64}')->name('invite.embed');
 
+Route::get('/operator/login', [App\Http\OperatorAuthController::class, 'form'])->name('login');
+Route::post('/operator/login', [App\Http\OperatorAuthController::class, 'login'])->middleware('throttle:20,1')->name('login.submit');
+Route::post('/operator/logout', [App\Http\OperatorAuthController::class, 'logout'])->name('logout');
+
+Route::middleware(App\Http\OperatorSession::class)->group(function (): void {
 Route::get('/operator/overview', [OperatorController::class, 'overview'])->name('operator.overview');
 Route::get('/operator', [OperatorController::class, 'index'])->name('operator.index');
+Route::get('/operator/settings/users', [App\Http\OperatorUsersController::class, 'index'])->name('admin.users');
+Route::post('/operator/settings/users', [App\Http\OperatorUsersController::class, 'store'])->name('admin.users.store');
+Route::post('/operator/settings/users/{id}', [App\Http\OperatorUsersController::class, 'update'])->whereNumber('id')->name('admin.users.update');
+Route::post('/operator/settings/users/{id}/password', [App\Http\OperatorUsersController::class, 'resetPassword'])->whereNumber('id')->name('admin.users.password');
+Route::get('/operator/settings/oauth', [App\Http\OAuthSettingsController::class, 'index'])->name('admin.oauth');
+Route::post('/operator/settings/oauth/{provider}', [App\Http\OAuthSettingsController::class, 'save'])->whereIn('provider', ['google', 'microsoft'])->name('admin.oauth.save');
 Route::get('/operator/settings', [AdminSettingsController::class, 'index'])->name('admin.settings');
 Route::get('/operator/settings/notifications', [AdminSettingsController::class, 'notifications'])->name('admin.notifications');
 Route::post('/operator/settings/notifications', [AdminSettingsController::class, 'saveNotifications'])->name('admin.notifications.save');
@@ -53,3 +66,5 @@ Route::post('/operator/requests/{id}/retry', [OperatorController::class, 'retryW
 Route::post('/operator/requests/{id}/cancel', [OperatorController::class, 'cancel'])->whereUuid('id')->name('operator.cancel');
 Route::post('/operator/requests/{id}/reauthorize', [OperatorController::class, 'requestFreshAuthorization'])
     ->whereUuid('id')->name('operator.reauthorize');
+
+});

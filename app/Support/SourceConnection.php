@@ -8,7 +8,14 @@ use Illuminate\Support\Facades\DB;
 final class SourceConnection
 {
     public static function isImap(object $job): bool { return ($job->source_provider ?? 'google') === 'imap'; }
-    public static function label(object $job): string { return self::isImap($job) ? 'IMAP' : 'Google'; }
+    public static function label(object $job): string
+    {
+        return match ($job->source_provider ?? 'google') {
+            'microsoft' => 'Microsoft 365',
+            'imap' => 'IMAP',
+            default => 'Google',
+        };
+    }
     public static function canRefresh(object $job): bool { return ! self::isImap($job) && GoogleCredentials::canRefresh($job); }
     public static function clear(): array { return GoogleCredentials::clear() + ['imap_password' => null, 'imap_state_hash' => null]; }
 
@@ -36,7 +43,7 @@ final class SourceConnection
         return $query->where(fn ($source) => $source
             ->where(fn ($imap) => $imap->where('source_provider', 'imap')->whereNotNull('imap_password')
                 ->whereNotNull('google_connection_id')->whereColumn('imap_login', 'google_authorized_email')->whereColumn('imap_login', 'expected_source_email'))
-            ->orWhere(fn ($google) => GoogleCredentials::whereUsable($google->where('source_provider', 'google'))));
+            ->orWhere(fn ($google) => GoogleCredentials::whereUsable($google->whereIn('source_provider', ['google', 'microsoft']))));
     }
 
     public function fresh(string $id, ?string $attempt = null): object
@@ -69,7 +76,9 @@ final class SourceConnection
     {
         return ['source' => $job->google_authorized_email] + (self::isImap($job) ? [
             'source_provider' => 'imap', 'source_host' => $job->imap_host, 'source_port' => (int) $job->imap_port, 'source_security' => $job->imap_security,
-        ] : []);
+        ] : (($job->source_provider ?? 'google') === 'microsoft' ? [
+            'source_provider' => 'microsoft', 'source_host' => MicrosoftOAuth::HOST, 'source_port' => 993, 'source_security' => 'tls',
+        ] : []));
     }
 
     public static function validScope(array $scope): bool
@@ -78,6 +87,9 @@ final class SourceConnection
             'imap' => isset($scope['source_host'], $scope['source_port'], $scope['source_security'], $scope['source'])
                 && is_string($scope['source_host']) && is_int($scope['source_port']) && is_string($scope['source_security']) && is_string($scope['source'])
                 && ImapEndpoint::valid($scope['source_host'], $scope['source_port'], $scope['source_security'], $scope['source']),
+            'microsoft' => SourceMailbox::valid($scope['source'] ?? null)
+                && ($scope['source_host'] ?? null) === MicrosoftOAuth::HOST && ($scope['source_port'] ?? null) === 993
+                && ($scope['source_security'] ?? null) === 'tls',
             'google' => SourceMailbox::valid($scope['source'] ?? null)
                 && ($scope['source_host'] ?? 'imap.gmail.com') === 'imap.gmail.com' && ($scope['source_port'] ?? 993) === 993
                 && ($scope['source_security'] ?? 'tls') === 'tls',

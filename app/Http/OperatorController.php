@@ -116,7 +116,7 @@ final class OperatorController
                 $fresh = ! $error->permanent;
                 $credentialError = $error->permanent
                     ? SourceConnection::label($job).' connection needs to be renewed. Ask the recipient to reconnect.'
-                    : 'Google authorization could not be renewed right now. Refresh setup to try again.';
+                    : 'Source authorization could not be renewed right now. Refresh setup to try again.';
             }
         }
 
@@ -196,7 +196,7 @@ final class OperatorController
         $eligible = $this->readyToStart($id, $now);
         $connection = $eligible->first();
         $source = $connection->google_authorized_email ?? null;
-        abort_unless($source !== null, 409, 'This request needs fresh Google consent or has already started.');
+        abort_unless($source !== null, 409, 'This request needs a fresh source connection or has already started.');
         $review = $request->input('source_review_token');
         abort_unless(is_string($review) && hash_equals(SourceMailbox::reviewToken($id, $connection), $review),
             409, 'The mailbox connection changed. Reopen setup and review the connected mailbox before starting.');
@@ -242,7 +242,7 @@ final class OperatorController
             'folders' => ['required', 'array', 'list', 'min:1', 'max:'.SourceFolders::MAX_SELECTION],
             'folders.*' => ['bail', 'required', 'string', 'distinct:strict', function ($attribute, string $value, $fail) use ($selectable): void {
                 if (! isset($selectable[$value])) {
-                    $fail('Choose a selectable folder from the connected Google mailbox.');
+                    $fail('Choose a selectable folder from the connected mailbox.');
                 }
             }],
         ] + $destinationRules);
@@ -279,7 +279,7 @@ final class OperatorController
                     'queued_at' => $now,
                     'updated_at' => $now,
                 ]);
-            abort_unless($updated === 1, 409, 'This request needs fresh Google consent or has already started.');
+            abort_unless($updated === 1, 409, 'This request needs a fresh source connection or has already started.');
             if ($save) {
                 MigrationDestination::save($scope['destination_host'], $scope['destination'], $encrypted);
             }
@@ -345,7 +345,7 @@ final class OperatorController
         } catch (TokenRefreshFailure $error) {
             $request->session()->flash('operator_notice', $error->permanent
                 ? 'The saved '.SourceConnection::label($job).' connection is no longer valid. Ask the recipient to reopen their invitation and reconnect.'
-                : 'Google could not be reached. Try again shortly; the recipient does not need to reconnect.');
+                : SourceConnection::label($job).' could not be reached. Try again shortly; the recipient does not need to reconnect.');
             return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
         }
         $updated = DB::table('migration_requests')->where('id', $id)->where('status', $job->status)
@@ -414,7 +414,8 @@ final class OperatorController
         try {
             $folders = SourceConnection::isImap($connection)
                 ? app(\App\Support\GenericImapFolders::class)->discover($connection->imap_host, $connection->imap_login, Crypt::decryptString($connection->imap_password), (int) $connection->imap_port, $connection->imap_security)
-                : $imap->discover($connection->google_authorized_email, Crypt::decryptString($connection->google_token));
+                : (($connection->source_provider ?? 'google') === 'microsoft'
+                    ? app(\App\Support\MicrosoftImapFolders::class) : $imap)->discover($connection->google_authorized_email, Crypt::decryptString($connection->google_token));
             $snapshot = json_encode(['mailboxes' => $folders], JSON_THROW_ON_ERROR);
         } catch (RuntimeException) {
             $folders = $snapshot = null;

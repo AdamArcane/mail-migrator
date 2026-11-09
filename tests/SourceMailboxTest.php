@@ -14,9 +14,8 @@ use Illuminate\Support\Str;
 
 final class SourceMailboxTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, SignsInOperators;
 
-    private const HEADERS = ['Tailscale-User-Login' => 'operator@example.com'];
     private const FIRST = 'first@example.com';
     private const SECOND = 'second@example.com';
 
@@ -25,7 +24,7 @@ final class SourceMailboxTest extends TestCase
         parent::setUp();
         config([
             'app.url' => 'https://localhost', 'migrator.start_policy' => 'manual',
-            'migrator.operator_login' => 'operator@example.com',
+
             'google-oauth.client_id' => 'fixture.apps.googleusercontent.com',
             'google-oauth.client_secret' => 'fixture-secret',
             'google-oauth.test_email' => self::FIRST,
@@ -40,7 +39,7 @@ final class SourceMailboxTest extends TestCase
 
     private function invitation(): object
     {
-        $response = $this->post('/operator/invites', ['name' => 'Mailbox migration'], self::HEADERS)->assertStatus(303);
+        $response = $this->post('/operator/invites', ['name' => 'Mailbox migration'], $this->signInOperator())->assertStatus(303);
         $id = explode('/', $response->headers->get('Location'))[3];
         return DB::table('migration_requests')->where('id', $id)->first();
     }
@@ -82,7 +81,7 @@ final class SourceMailboxTest extends TestCase
 
     private function review(string $id): array
     {
-        $response = $this->get('/operator/requests/'.$id, self::HEADERS)->assertOk();
+        $response = $this->get('/operator/requests/'.$id, $this->signInOperator())->assertOk();
         preg_match('/name="source_review_token" value="([a-f0-9]{64})"/', $response->getContent(), $match);
         $this->assertCount(2, $match);
         return ['source_review_token' => $match[1]];
@@ -95,13 +94,13 @@ final class SourceMailboxTest extends TestCase
 
     public function test_invitation_has_no_preselected_account_and_recipient_sees_only_supported_providers(): void
     {
-        $this->get('/operator/invitations/new', self::HEADERS)->assertOk()
+        $this->get('/operator/invitations/new', $this->signInOperator())->assertOk()
             ->assertDontSee('name="source_email"', false)->assertDontSee('name="provider"', false);
-        $this->post('/operator/invites', ['name' => 'Legacy form', 'provider' => 'google', 'source_email' => 'ignored@example.com'], self::HEADERS)->assertStatus(303);
+        $this->post('/operator/invites', ['name' => 'Legacy form', 'provider' => 'google', 'source_email' => 'ignored@example.com'], $this->signInOperator())->assertStatus(303);
         $this->assertDatabaseHas('migration_requests', ['name' => 'Legacy form', 'expected_source_email' => null]);
         $job = $this->invitation();
         $this->assertNull($job->expected_source_email);
-        $this->get('/operator/requests/'.$job->id.'/links', self::HEADERS)->assertSee('Chosen by the recipient');
+        $this->get('/operator/requests/'.$job->id.'/links', $this->signInOperator())->assertSee('Chosen by the recipient');
         $this->get('/invite/'.Crypt::decryptString($job->operator_invitation_token))->assertStatus(303);
         $this->get('/migration/'.$job->id)->assertSee('Source provider')->assertSee('value="google"', false)
             ->assertDontSee('value="microsoft"', false)->assertDontSee(self::FIRST);
@@ -116,11 +115,11 @@ final class SourceMailboxTest extends TestCase
             'expected_source_email' => self::SECOND, 'queued_at' => null, 'test_job_scope' => null,
         ]);
         $this->get('/migration/'.$job->id)->assertSee('Connected mailbox:')->assertSee(self::SECOND);
-        $this->get('/operator', self::HEADERS)->assertSee(self::SECOND);
-        $this->get('/operator/requests/'.$job->id, self::HEADERS)->assertSee('Connected source mailbox:')->assertSee(self::SECOND);
+        $this->get('/operator', $this->signInOperator())->assertSee(self::SECOND);
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertSee('Connected source mailbox:')->assertSee(self::SECOND);
         $claim = ['id' => $job->id, 'action' => 'claim-queued-google', '--attempt' => (string) Str::uuid()];
         $this->artisan('migrator:imap-test', $claim)->assertExitCode(1);
-        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $this->review($job->id), self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $this->review($job->id), $this->signInOperator())->assertStatus(303);
         $scope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
         $this->assertSame(self::SECOND, json_decode($scope, true)['source']);
         $this->artisan('migrator:next-test')->expectsOutput($job->id)->assertExitCode(0);
@@ -147,7 +146,7 @@ final class SourceMailboxTest extends TestCase
         $this->assertSame('private-refresh-fixture', Crypt::decryptString($connection->google_refresh_token));
         $this->assertNotNull($connection->google_connection_id);
         $this->get('/migration/'.$job->id)->assertOk()->assertDontSee('private-refresh-fixture');
-        $this->get('/operator/requests/'.$job->id, self::HEADERS)->assertOk()->assertDontSee('private-refresh-fixture');
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertDontSee('private-refresh-fixture');
         $this->startConsent($job);
         $this->assertDatabaseHas('migration_requests', [
             'id' => $job->id, 'google_refresh_token' => null, 'google_connection_id' => null,
@@ -170,7 +169,7 @@ final class SourceMailboxTest extends TestCase
             $job = $this->invitation();
             $this->connect($job, $source, $token);
             $this->post('/operator/requests/'.$job->id.'/start',
-                $this->selection() + $this->review($job->id) + ['source_email' => 'tampered@example.com'], self::HEADERS)->assertStatus(303);
+                $this->selection() + $this->review($job->id) + ['source_email' => 'tampered@example.com'], $this->signInOperator())->assertStatus(303);
             $scope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
             $this->assertSame($source, json_decode($scope, true)['source']);
             $this->artisan('migrator:imap-test', [
@@ -185,7 +184,7 @@ final class SourceMailboxTest extends TestCase
         $job = $this->invitation();
         $this->connect($job, self::FIRST, 'first-token');
         $oldReview = $this->review($job->id);
-        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $oldReview, self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $oldReview, $this->signInOperator())->assertStatus(303);
         $oldScope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
         $this->get('/migration/'.$job->id)->assertSee('Migration queued')->assertSee('Reconnect Google mailbox');
         $this->get('/embed/'.Crypt::decryptString($job->operator_invitation_token))->assertSee('View migration status');
@@ -199,9 +198,9 @@ final class SourceMailboxTest extends TestCase
             '--scope-hash' => hash('sha256', $oldScope), '--attempt' => (string) Str::uuid()])->assertExitCode(1);
         $this->fakeGoogle(self::SECOND, 'second-token');
         $this->get('/oauth/google/callback?state='.$flow['state'].'&code=fixture')->assertStatus(303);
-        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $oldReview, self::HEADERS)->assertConflict();
+        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $oldReview, $this->signInOperator())->assertConflict();
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'awaiting_start', 'test_job_scope' => null]);
-        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $this->review($job->id), self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $this->review($job->id), $this->signInOperator())->assertStatus(303);
         $scope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
         $this->assertSame(self::SECOND, json_decode($scope, true)['source']);
     }
@@ -221,12 +220,12 @@ final class SourceMailboxTest extends TestCase
     {
         $job = $this->invitation();
         $this->connect($job, self::FIRST);
-        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $this->review($job->id), self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $this->review($job->id), $this->signInOperator())->assertStatus(303);
         $scope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
         $attempt = (string) Str::uuid();
         $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim-queued-google', '--attempt' => $attempt, '--scope-hash' => hash('sha256', $scope)])->assertExitCode(0);
         $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'failed', '--attempt' => $attempt, '--reason' => 'transfer_limit'])->assertExitCode(0);
-        $this->post('/operator/requests/'.$job->id.'/reauthorize', [], self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/reauthorize', [], $this->signInOperator())->assertStatus(303);
         $this->get('/migration/'.$job->id)->assertOk()->assertSee('Reconnect to resume')->assertSee(self::FIRST)->assertDontSee('Source provider')->assertDontSee('choose a different Google mailbox');
         $start = function () use ($job) {
             $response = $this->post('/migration/'.$job->id.'/authorize', ['provider' => 'google'])->assertStatus(303);
@@ -254,11 +253,11 @@ final class SourceMailboxTest extends TestCase
         $this->assertNull(session('google_errors.'.$job->id));
         $this->assertSame(self::FIRST, SourceMailbox::retrySource($job->id));
         $this->get('/migration/'.$job->id)->assertDontSee('choose a different Google mailbox');
-        $this->get('/operator/requests/'.$job->id, self::HEADERS)->assertOk()->assertSee('Resume migration')
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Resume migration')
             ->assertSee('Selected folder')->assertSee('destination@example.com')->assertDontSee('name="folders[]"', false)->assertDontSee('id="destination"', false);
         $this->post('/operator/requests/'.$job->id.'/start', $this->review($job->id) + [
             'destination' => 'wrong@example.com', 'folders' => ['Wrong folder'],
-        ], self::HEADERS)->assertStatus(303);
+        ], $this->signInOperator())->assertStatus(303);
         $this->assertSame(json_decode($scope, true), json_decode(DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope'), true));
         $this->post('/migration/'.$job->id.'/authorize', ['provider' => 'google'])->assertStatus(303);
         $this->assertSame(self::FIRST, SourceMailbox::retrySource($job->id));
@@ -271,21 +270,21 @@ final class SourceMailboxTest extends TestCase
         $this->post('/operator/requests/'.$job->id.'/start', $this->review($job->id) + [
             'destination' => 'new', 'host' => 'mx.example.com', 'login' => 'original-user',
             'password' => 'one-time-password', 'folders' => ['Selected folder'],
-        ], self::HEADERS)->assertStatus(303);
+        ], $this->signInOperator())->assertStatus(303);
         $scope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
         $attempt = (string) Str::uuid();
         $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim-queued-google', '--attempt' => $attempt, '--scope-hash' => hash('sha256', $scope)])->assertExitCode(0);
         $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'failed', '--attempt' => $attempt])->assertExitCode(0);
-        $this->post('/operator/requests/'.$job->id.'/reauthorize', [], self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/reauthorize', [], $this->signInOperator())->assertStatus(303);
         $response = $this->post('/migration/'.$job->id.'/authorize', ['provider' => 'google'])->assertStatus(303);
         parse_str(parse_url($response->headers->get('Location'), PHP_URL_QUERY), $flow);
         $this->fakeGoogle(self::FIRST);
         $this->get('/oauth/google/callback?state='.$flow['state'].'&code=fixture')->assertStatus(303);
-        $this->get('/operator/requests/'.$job->id, self::HEADERS)->assertOk()->assertSee('Resume migration')->assertSee('original-user')->assertSee('Destination password')->assertDontSee('name="folders[]"', false);
-        $this->post('/operator/requests/'.$job->id.'/start', $this->review($job->id), self::HEADERS)->assertSessionHasErrors('password');
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Resume migration')->assertSee('original-user')->assertSee('Destination password')->assertDontSee('name="folders[]"', false);
+        $this->post('/operator/requests/'.$job->id.'/start', $this->review($job->id), $this->signInOperator())->assertSessionHasErrors('password');
         $this->post('/operator/requests/'.$job->id.'/start', $this->review($job->id) + [
             'password' => 'fresh-password', 'host' => 'wrong.example.com', 'login' => 'wrong-user', 'save_destination' => true,
-        ], self::HEADERS)->assertStatus(303);
+        ], $this->signInOperator())->assertStatus(303);
         $queued = DB::table('migration_requests')->where('id', $job->id)->first();
         $this->assertSame(json_decode($scope, true), json_decode($queued->test_job_scope, true));
         $this->assertSame('fresh-password', Crypt::decryptString($queued->destination_password));
@@ -349,7 +348,7 @@ final class SourceMailboxTest extends TestCase
     {
         $job = $this->invitation();
         $this->connect($job, self::FIRST);
-        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $this->review($job->id), self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $this->review($job->id), $this->signInOperator())->assertStatus(303);
         $scope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
         $ciphertext = DB::table('migration_requests')->where('id', $job->id)->value('google_token');
         DB::table('migration_requests')->where('id', $job->id)->update(['google_authorized_email' => self::SECOND]);
@@ -382,9 +381,9 @@ final class SourceMailboxTest extends TestCase
         $this->connect($job, self::FIRST, 'first-token');
         $oldReview = $this->review($job->id);
         $this->connect($job, self::FIRST, 'renewed-token');
-        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $oldReview, self::HEADERS)->assertConflict();
-        $this->post('/operator/requests/'.$job->id.'/start', $this->selection(), self::HEADERS)->assertConflict();
-        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $this->review($job->id), self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $oldReview, $this->signInOperator())->assertConflict();
+        $this->post('/operator/requests/'.$job->id.'/start', $this->selection(), $this->signInOperator())->assertConflict();
+        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $this->review($job->id), $this->signInOperator())->assertStatus(303);
         $scope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
         $this->artisan('migrator:imap-test', ['id' => $job->id, 'action' => 'claim-queued-google',
             '--attempt' => (string) Str::uuid(), '--scope-hash' => hash('sha256', $scope)])->expectsOutput('renewed-token')->assertExitCode(0);
@@ -396,7 +395,7 @@ final class SourceMailboxTest extends TestCase
     {
         $job = $this->invitation();
         $this->connect($job, self::FIRST, 'claimed-token');
-        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $this->review($job->id), self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/start', $this->selection() + $this->review($job->id), $this->signInOperator())->assertStatus(303);
         $scope = DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
         $raced = false;
         $result = null;

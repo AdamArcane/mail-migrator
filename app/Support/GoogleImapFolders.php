@@ -6,6 +6,8 @@ use RuntimeException;
 
 class GoogleImapFolders
 {
+    protected const HOST = 'imap.gmail.com';
+
     public function discover(string $email, string $token): array
     {
         $socket = $this->connect();
@@ -13,7 +15,7 @@ class GoogleImapFolders
 
         try {
             if (! str_starts_with($this->readLine($socket, $deadline), '* OK ')) {
-                throw new RuntimeException('Google IMAP did not accept the connection.');
+                throw new RuntimeException('IMAP did not accept the connection.');
             }
 
             $credentials = base64_encode("user={$email}\x01auth=Bearer {$token}\x01\x01");
@@ -43,7 +45,7 @@ class GoogleImapFolders
                 $this->setReadTimeout($socket, $deadline);
                 $name = stream_get_contents($socket, $length);
                 if ($name === false || strlen($name) !== $length || $this->readLine($socket, $deadline) !== '') {
-                    throw new RuntimeException('Google IMAP returned an incomplete mailbox name.');
+                    throw new RuntimeException('IMAP returned an incomplete mailbox name.');
                 }
             } elseif (str_starts_with($name, '"') && str_ends_with($name, '"')) {
                 $name = $this->unquote($name);
@@ -74,11 +76,11 @@ class GoogleImapFolders
     /** @return resource */
     protected function connect()
     {
-        $socket = @stream_socket_client('tls://imap.gmail.com:993', $code, $error, 5, context: stream_context_create([
-            'ssl' => ['verify_peer' => true, 'verify_peer_name' => true, 'peer_name' => 'imap.gmail.com'],
+        $socket = @stream_socket_client('tls://'.static::HOST.':993', $code, $error, 5, context: stream_context_create([
+            'ssl' => ['verify_peer' => true, 'verify_peer_name' => true, 'peer_name' => static::HOST],
         ]));
         if ($socket === false) {
-            throw new RuntimeException('Could not connect to Google IMAP.');
+            throw new RuntimeException('Could not connect to IMAP.');
         }
 
         return $socket;
@@ -104,7 +106,7 @@ class GoogleImapFolders
             }
         }
 
-        throw new RuntimeException('Google IMAP did not complete the folder check.');
+        throw new RuntimeException('IMAP did not complete the folder check.');
     }
 
     protected function readLine($socket, float $deadline): string
@@ -112,7 +114,7 @@ class GoogleImapFolders
         $this->setReadTimeout($socket, $deadline);
         $line = @fgets($socket, 8193);
         if ($line === false || ! str_ends_with($line, "\r\n")) {
-            throw new RuntimeException('Google IMAP returned an incomplete response.');
+            throw new RuntimeException('IMAP returned an incomplete response.');
         }
 
         return substr($line, 0, -2);
@@ -122,7 +124,7 @@ class GoogleImapFolders
     {
         $remaining = (int) (($deadline - microtime(true)) * 1000000);
         if ($remaining <= 0) {
-            throw new RuntimeException('Google IMAP folder discovery timed out.');
+            throw new RuntimeException('IMAP folder discovery timed out.');
         }
 
         stream_set_timeout($socket, intdiv($remaining, 1000000), $remaining % 1000000);
@@ -132,7 +134,7 @@ class GoogleImapFolders
     {
         $line = $command."\r\n";
         if (@fwrite($socket, $line) !== strlen($line)) {
-            throw new RuntimeException('Could not send a Google IMAP command.');
+            throw new RuntimeException('Could not send a IMAP command.');
         }
     }
 }

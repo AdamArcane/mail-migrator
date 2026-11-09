@@ -62,7 +62,7 @@
                 @endphp
                 <p><strong>Transfer cap:</strong> {{ number_format($checkedLimits['max_bytes'] / 1048576, 1) }} MiB</p>
                 <p><strong>Copy runtime cap:</strong> {{ $copyLimits ? number_format($copyLimits['max_seconds'] / 60, 1).' minutes' : 'Reconnect to calculate the current limit' }}</p>
-                <p><strong>Token renewal:</strong> {{ $job->source_provider === 'imap' ? 'Not needed for this password connection' : ($checkedLimits['renewable'] ? 'Available' : 'Unavailable; reconnect Google for longer migrations') }}</p>
+                <p><strong>Token renewal:</strong> {{ $job->source_provider === 'imap' ? 'Not needed for this password connection' : ($checkedLimits['renewable'] ? 'Available' : 'Unavailable; reconnect the source for longer migrations') }}</p>
                 <p>Checked {{ $preflight->finished_at }} UTC · Valid until {{ $preflight->valid_until }} UTC</p>
                 <p>New mail may change the estimate. Destination storage quota has not been checked.</p>
                 @if ($preflightCurrent)

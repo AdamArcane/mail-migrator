@@ -14,14 +14,13 @@ use Illuminate\Support\Str;
 
 final class RecipientExperienceTest extends TestCase
 {
-    use RefreshDatabase;
-    private const HEADERS = ['Tailscale-User-Login' => 'operator@example.com'];
+    use RefreshDatabase, SignsInOperators;
 
     protected function setUp(): void
     {
         parent::setUp();
         config(['app.url' => 'https://localhost', 'migrator.start_policy' => 'manual',
-            'migrator.operator_login' => 'operator@example.com', 'migrator.preflight_required' => true,
+            'migrator.preflight_required' => true,
             'google-oauth.client_id' => 'fixture.apps.googleusercontent.com', 'google-oauth.client_secret' => 'fixture',
             'migrator.test_destinations' => '{"destination@example.com":"mx.example.com"}']);
         Http::preventStrayRequests();
@@ -93,15 +92,15 @@ final class RecipientExperienceTest extends TestCase
         $this->assertNull($failed->google_token);
         $this->get('/invite/'.Crypt::decryptString($job->operator_invitation_token))->assertStatus(303);
         $this->get('/migration/'.$job->id)->assertSee('Migration needs review')->assertDontSee('<button type="submit">Reconnect', false);
-        $this->get('/operator/requests/'.$job->id, self::HEADERS)->assertOk()->assertSee('Review and retry')->assertDontSee('Request fresh authorization');
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Review and retry')->assertDontSee('Request fresh authorization');
         $this->provider();
-        $this->post('/operator/requests/'.$job->id.'/retry', [], self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/retry', [], $this->signInOperator())->assertStatus(303);
         $retried = DB::table('migration_requests')->where('id', $job->id)->first();
         $this->assertSame('awaiting_start', $retried->status);
         $this->assertSame($job->google_connection_id, $retried->google_connection_id);
         $this->assertSame($job->test_job_scope, $retried->test_job_scope);
         $this->assertNull($retried->approved_preflight_id);
-        $this->get('/operator/requests/'.$job->id, self::HEADERS)->assertSee('Run preflight to resume');
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertSee('Run preflight to resume');
         Http::assertSentCount(2);
     }
 
@@ -109,7 +108,7 @@ final class RecipientExperienceTest extends TestCase
     {
         $job = $this->failRun();
         $this->provider(503, 'temporarily_unavailable');
-        $this->post('/operator/requests/'.$job->id.'/retry', [], self::HEADERS)->assertStatus(303)
+        $this->post('/operator/requests/'.$job->id.'/retry', [], $this->signInOperator())->assertStatus(303)
             ->assertSessionHas('operator_notice', 'Google could not be reached. Try again shortly; the recipient does not need to reconnect.');
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'test_failed', 'google_refresh_token' => $job->google_refresh_token]);
     }
@@ -118,7 +117,7 @@ final class RecipientExperienceTest extends TestCase
     {
         $job = $this->failRun();
         $this->provider(400, 'invalid_grant');
-        $this->post('/operator/requests/'.$job->id.'/retry', [], self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/retry', [], $this->signInOperator())->assertStatus(303);
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'google_refresh_token' => null]);
         $this->get('/invite/'.Crypt::decryptString($job->operator_invitation_token))->assertStatus(303);
         $this->get('/migration/'.$job->id)->assertSee('Reconnect your Google mailbox')->assertSee('Reconnect Google mailbox');
@@ -127,10 +126,10 @@ final class RecipientExperienceTest extends TestCase
     public function test_expiry_clears_retained_grant_and_retry_is_operator_only(): void
     {
         $job = $this->failRun();
-        $this->post('/operator/requests/'.$job->id.'/retry')->assertForbidden();
+        $this->guestOperator()->post('/operator/requests/'.$job->id.'/retry')->assertRedirect('/operator/login');
         DB::table('migration_requests')->where('id', $job->id)->update(['expires_at' => now()]);
         \App\Support\GoogleCredentials::purgeExpired();
-        $this->post('/operator/requests/'.$job->id.'/retry', [], self::HEADERS)->assertConflict();
+        $this->post('/operator/requests/'.$job->id.'/retry', [], $this->signInOperator())->assertConflict();
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'google_refresh_token' => null]);
     }
 

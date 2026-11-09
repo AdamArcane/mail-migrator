@@ -16,15 +16,14 @@ use Illuminate\Support\Str;
 
 final class MigrationPreflightTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, SignsInOperators;
 
-    private const HEADERS = ['Tailscale-User-Login' => 'operator@example.com'];
 
     protected function setUp(): void
     {
         parent::setUp();
         config(['app.url' => 'https://localhost', 'migrator.start_policy' => 'manual',
-            'migrator.operator_login' => 'operator@example.com', 'migrator.preflight_required' => true,
+            'migrator.preflight_required' => true,
             'google-oauth.client_id' => 'fixture.apps.googleusercontent.com', 'google-oauth.client_secret' => 'fixture',
             'migrator.worker_max_run_seconds' => 21600, 'migrator.worker_max_bytes' => 52428800]);
         Http::preventStrayRequests();
@@ -48,12 +47,12 @@ final class MigrationPreflightTest extends TestCase
 
     private function queue(object $job): void
     {
-        $this->get('/operator/requests/'.$job->id, self::HEADERS)->assertOk()->assertSee('Run preflight');
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Run preflight');
         $this->post('/operator/requests/'.$job->id.'/start', [
             'source_review_token' => SourceMailbox::reviewToken($job->id, $job),
             'destination' => 'new', 'host' => 'mx.example.com', 'login' => 'destination@example.com',
             'password' => 'password-fixture', 'folders' => ['INBOX'],
-        ], self::HEADERS)->assertStatus(303);
+        ], $this->signInOperator())->assertStatus(303);
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'preflight_requested']);
     }
 
@@ -86,11 +85,11 @@ final class MigrationPreflightTest extends TestCase
         $this->assertNull(MigrationRetry::scope($job->id));
         $this->assertNull(SourceMailbox::retrySource($job->id));
         $this->assertDatabaseMissing('migration_attempts', ['request_id' => $job->id, 'kind' => 'copy']);
-        $this->get('/operator/requests/'.$job->id, self::HEADERS)->assertOk()->assertSee('Estimated new messages:')
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Estimated new messages:')
             ->assertSee('12')->assertSee('Start migration')->assertDontSee('password-fixture')->assertDontSee('refresh-fixture');
         $this->artisan('migrator:imap-test', $this->args($job, 'claim-queued-google', (string) Str::uuid()))->assertExitCode(1);
-        $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], self::HEADERS)->assertStatus(303);
-        $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], self::HEADERS)->assertConflict();
+        $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], $this->signInOperator())->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], $this->signInOperator())->assertConflict();
         $copy = (string) Str::uuid();
         $this->artisan('migrator:imap-test', $this->args($job, 'claim-queued-google', $copy))->assertExitCode(0);
         $this->assertDatabaseHas('migration_attempts', ['id' => $copy, 'kind' => 'copy']);
@@ -129,7 +128,7 @@ final class MigrationPreflightTest extends TestCase
                 'expiry' => DB::table('migration_attempts')->where('id', $attempt)->update(['valid_until' => now()]),
                 'revoked' => DB::table('migration_requests')->where('id', $job->id)->update(['expires_at' => now()]),
             };
-            $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], self::HEADERS)->assertConflict();
+            $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], $this->signInOperator())->assertConflict();
         }
     }
 
@@ -138,7 +137,7 @@ final class MigrationPreflightTest extends TestCase
         $job = $this->job();
         $attempt = $this->ready($job);
         DB::table('migration_requests')->where('id', $job->id)->update(['google_token' => Crypt::encryptString('rotated-access')]);
-        $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], $this->signInOperator())->assertStatus(303);
         $this->travel(MigrationPreflight::VALID_SECONDS + 1)->seconds();
         $this->artisan('migrator:imap-test', $this->args($job, 'claim-queued-google', (string) Str::uuid()))->assertExitCode(1);
         $this->artisan('migrator:next-test')->assertExitCode(0);
@@ -164,10 +163,10 @@ final class MigrationPreflightTest extends TestCase
         $first = $this->job();
         $attempt = $this->ready($first);
         $second = $this->job();
-        $this->post('/operator/requests/'.$first->id.'/preflight/approve', ['preflight_id' => $attempt])->assertForbidden();
-        $this->post('/operator/requests/'.$second->id.'/preflight/approve', ['preflight_id' => $attempt], self::HEADERS)->assertConflict();
-        $this->post('/operator/requests/'.$first->id.'/preflight/reset', [], self::HEADERS)->assertStatus(303);
-        $this->post('/operator/requests/'.$first->id.'/preflight/approve', ['preflight_id' => $attempt], self::HEADERS)->assertConflict();
+        $this->guestOperator()->post('/operator/requests/'.$first->id.'/preflight/approve', ['preflight_id' => $attempt])->assertRedirect('/operator/login');
+        $this->post('/operator/requests/'.$second->id.'/preflight/approve', ['preflight_id' => $attempt], $this->signInOperator())->assertConflict();
+        $this->post('/operator/requests/'.$first->id.'/preflight/reset', [], $this->signInOperator())->assertStatus(303);
+        $this->post('/operator/requests/'.$first->id.'/preflight/approve', ['preflight_id' => $attempt], $this->signInOperator())->assertConflict();
     }
 
     public function test_failed_preflight_clears_attempt_credentials_preserves_grant_and_cannot_be_approved(): void
@@ -180,7 +179,7 @@ final class MigrationPreflightTest extends TestCase
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'preflight_failed',
             'destination_password' => null, 'google_token' => null]);
         $this->assertNotNull(DB::table('migration_requests')->where('id', $job->id)->value('google_refresh_token'));
-        $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], self::HEADERS)->assertConflict();
+        $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], $this->signInOperator())->assertConflict();
     }
 
     public function test_expired_unapproved_checks_clear_the_retained_one_time_credential(): void
@@ -207,7 +206,7 @@ final class MigrationPreflightTest extends TestCase
         $this->artisan('migrator:imap-test', $this->args($job, 'heartbeat', $attempt) + ['--phase' => 'preview'])->assertExitCode(0);
         $this->artisan('migrator:imap-test', $this->args($job, 'progress', $attempt) + ['--total' => '0'])->assertExitCode(0);
         $this->artisan('migrator:imap-test', $this->args($job, 'preflight-succeeded', $attempt))->assertExitCode(0);
-        $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], $this->signInOperator())->assertStatus(303);
     }
 
     public function test_recipient_sees_checks_without_counts_and_reconnect_invalidates_result(): void
@@ -219,7 +218,7 @@ final class MigrationPreflightTest extends TestCase
         $this->get('/migration/'.$job->id)->assertOk()->assertSee('Waiting for operator review')->assertDontSee('Estimated new messages:');
         $this->get('/embed/'.$token)->assertOk()->assertSee('Waiting for operator review')->assertDontSee('Estimated new messages:');
         $this->post('/migration/'.$job->id.'/authorize', ['provider' => 'google'])->assertStatus(303);
-        $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], self::HEADERS)->assertConflict();
+        $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], $this->signInOperator())->assertConflict();
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'awaiting_authorization', 'destination_password' => null]);
     }
 }

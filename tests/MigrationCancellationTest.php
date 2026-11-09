@@ -20,15 +20,14 @@ use Illuminate\Support\Str;
 
 final class MigrationCancellationTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, SignsInOperators;
 
-    private const HEADERS = ['Tailscale-User-Login' => 'operator@example.com'];
 
     protected function setUp(): void
     {
         parent::setUp();
         config(['app.url' => 'https://localhost', 'migrator.start_policy' => 'manual',
-            'migrator.operator_login' => 'operator@example.com', 'migrator.preflight_required' => true,
+            'migrator.preflight_required' => true,
             'migrator.test_destinations' => '{"destination@example.com":"mx.example.com"}',
             'google-oauth.client_id' => 'fixture.apps.googleusercontent.com', 'google-oauth.client_secret' => 'fixture']);
         Http::preventStrayRequests();
@@ -57,7 +56,7 @@ final class MigrationCancellationTest extends TestCase
 
     private function cancel(object $job): void
     {
-        $this->post('/operator/requests/'.$job->id.'/cancel', [], self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/cancel', [], $this->signInOperator())->assertStatus(303);
     }
 
     private function worker(object $job, string $action, array $extra = []): array
@@ -93,11 +92,11 @@ final class MigrationCancellationTest extends TestCase
             $this->artisan('migrator:imap-test', $this->worker($job, $action))->assertExitCode(1);
         }
         $this->assertFalse(MigrationProgress::report($job->id, $job->active_attempt_id, null, 5));
-        $this->post('/operator/requests/'.$job->id.'/reauthorize', [], self::HEADERS)->assertConflict();
+        $this->post('/operator/requests/'.$job->id.'/reauthorize', [], $this->signInOperator())->assertConflict();
         $this->artisan('migrator:imap-test', $this->worker($job, 'cancel-ack'))->assertExitCode(0);
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'cancelled']);
         $this->assertDatabaseHas('migration_attempts', ['id' => $job->active_attempt_id, 'status' => 'cancelled', 'messages_copied_progress' => 4, 'copied' => null]);
-        $this->get('/operator/requests/'.$job->id, self::HEADERS)->assertOk()->assertSee('Migration cancelled')
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Migration cancelled')
             ->assertSee('Last reported copied count:')->assertSee('Additional messages may have reached')->assertSee('Request fresh authorization');
     }
 
@@ -139,11 +138,11 @@ final class MigrationCancellationTest extends TestCase
     {
         foreach (['test_succeeded', 'awaiting_authorization', 'awaiting_start', 'test_failed'] as $status) {
             $job = $this->job($status);
-            $this->post('/operator/requests/'.$job->id.'/cancel', [], self::HEADERS)->assertConflict();
+            $this->post('/operator/requests/'.$job->id.'/cancel', [], $this->signInOperator())->assertConflict();
             $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => $status]);
         }
         $job = $this->job();
-        $this->post('/operator/requests/'.$job->id.'/cancel')->assertForbidden();
+        $this->guestOperator()->post('/operator/requests/'.$job->id.'/cancel')->assertRedirect('/operator/login');
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'test_requested']);
     }
 
@@ -199,14 +198,14 @@ final class MigrationCancellationTest extends TestCase
         $job = $this->job('test_running');
         $this->cancel($job);
         $this->assertTrue(MigrationCancellation::confirmStopped($job->id, $job->active_attempt_id));
-        $this->post('/operator/requests/'.$job->id.'/reauthorize', [], self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/reauthorize', [], $this->signInOperator())->assertStatus(303);
         $this->connect($job, 'wrong@example.com');
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'awaiting_authorization', 'google_token' => null]);
         $this->connect($job, 'source@example.com');
-        $this->get('/operator/requests/'.$job->id, self::HEADERS)->assertOk()->assertSee('Resume migration')->assertDontSee('name="folders[]"', false);
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Resume migration')->assertDontSee('name="folders[]"', false);
         $connection = DB::table('migration_requests')->where('id', $job->id)->first();
         $this->post('/operator/requests/'.$job->id.'/start', ['source_review_token' => SourceMailbox::reviewToken($job->id, $connection),
-            'destination' => 'replacement@example.com', 'folders' => ['Wrong']], self::HEADERS)->assertStatus(303);
+            'destination' => 'replacement@example.com', 'folders' => ['Wrong']], $this->signInOperator())->assertStatus(303);
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'preflight_requested', 'test_job_scope' => $job->test_job_scope]);
         $this->assertDatabaseHas('migration_attempts', ['id' => $job->active_attempt_id, 'status' => 'cancelled']);
     }

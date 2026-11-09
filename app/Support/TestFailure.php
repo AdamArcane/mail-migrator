@@ -19,7 +19,7 @@ enum TestFailure: string
     public function guidance(): string
     {
         return match ($this) {
-            self::FolderMissing => 'A selected source folder was not visible over IMAP. Check the exact Google label name and whether it is available in IMAP.',
+            self::FolderMissing => 'A selected source folder was not visible over IMAP. Check the exact folder name and whether it is available in IMAP.',
             self::LoginFailed => 'A mailbox connection failed. Check the destination settings and review the saved connection before retrying.',
             self::PreviewFailed => 'The folder preview failed before copying. Check the mailbox and folder settings.',
             self::CopyFailed => 'The copy stopped before finishing. Some messages may already be on the destination.',
@@ -29,7 +29,7 @@ enum TestFailure: string
             self::Interrupted => 'The worker stopped without recording a completed result.',
             self::TransferLimit => 'The migration reached its configured transfer-size limit. Messages already copied remain on the destination. Ask the operator to review the limit, then retry the original scope.',
             self::TimeLimit => 'The migration reached its configured runtime limit. Review the result before retrying the remaining work.',
-            self::AuthorizationFailed => 'Google access could not be renewed. Retry the saved connection if available; ask the recipient to reconnect only if access is no longer valid.',
+            self::AuthorizationFailed => 'Source access could not be renewed. Retry the saved connection if available; ask the recipient to reconnect only if access is no longer valid.',
         };
     }
 }

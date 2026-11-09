@@ -12,7 +12,7 @@ use Illuminate\Support\Str;
 
 final class MigrationProgressTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, SignsInOperators;
 
     private function running(): array
     {
@@ -70,8 +70,7 @@ final class MigrationProgressTest extends TestCase
         $this->get('/invite/'.$job['token'])->assertStatus(303);
         $this->get('/migration/'.$job['id'])->assertOk()->assertSee('Migration in progress')->assertDontSee('37 messages copied')->assertDontSee('planned copy')->assertSee('data-poll="true"', false)->assertDontSee('@if')->assertDontSee('@endif');
         $this->get('/embed/'.$job['token'])->assertOk()->assertDontSee('37 messages copied')->assertSee('migration-progress.js')->assertHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https://portal.arcanetechct.com");
-        config(['migrator.operator_login' => 'operator@example.com']);
-        $this->get('/operator/requests/'.$job['id'], ['Tailscale-User-Login' => 'operator@example.com'])->assertOk()->assertSee('37 messages copied');
+        $this->get('/operator/requests/'.$job['id'], $this->signInOperator())->assertOk()->assertSee('37 messages copied');
         $other = TestInvitation::issue('manual', true);
         $this->get('/migration/'.$other['id'])->assertNotFound();
     }
@@ -98,8 +97,7 @@ final class MigrationProgressTest extends TestCase
         $this->get('/invite/'.$job['token']);
         $this->get('/migration/'.$job['id'])->assertOk()->assertSee('Migration needs review')->assertDontSee('configured transfer-size limit');
         $this->get('/embed/'.$job['token'])->assertOk()->assertSee('Migration needs review')->assertDontSee('configured transfer-size limit');
-        config(['migrator.operator_login' => 'operator@example.com']);
-        $this->get('/operator/requests/'.$job['id'], ['Tailscale-User-Login' => 'operator@example.com'])
+        $this->get('/operator/requests/'.$job['id'], $this->signInOperator())
             ->assertOk()->assertSee('configured transfer-size limit');
     }
 
@@ -112,13 +110,12 @@ final class MigrationProgressTest extends TestCase
         MigrationProgress::report($job['id'], $job['attempt'], null, 171);
         DB::table('migration_attempts')->where('id', $job['attempt'])->update(['status' => 'failed']);
         $this->get('/invite/'.$job['token']);
-        config(['migrator.operator_login' => 'operator@example.com']);
         foreach (['awaiting_authorization', 'awaiting_start', 'test_requested'] as $state) {
             DB::table('migration_requests')->where('id', $job['id'])->update(['status' => $state]);
             $this->assertNull(MigrationProgress::forRequest($job['id']));
             $this->get('/migration/'.$job['id'])->assertOk()->assertDontSee('171 messages copied')->assertDontSee('Copying messages');
             $this->get('/embed/'.$job['token'])->assertOk()->assertDontSee('171 messages copied')->assertDontSee('Copying messages');
-            $this->get('/operator/requests/'.$job['id'], ['Tailscale-User-Login' => 'operator@example.com'])
+            $this->get('/operator/requests/'.$job['id'], $this->signInOperator())
                 ->assertOk()->assertDontSee('171 messages copied')->assertSee('Attempt history');
         }
         $this->assertDatabaseHas('migration_attempts', ['id' => $job['attempt'], 'messages_total' => 587, 'messages_copied_progress' => 171]);

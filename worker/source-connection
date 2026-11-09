@@ -4,7 +4,9 @@ configure_source_connection() {
     if [[ "$source_provider" == imap ]]; then
         [[ "$source_user" =~ ^[[:alnum:]][[:graph:]]*$ ]]
     else
-        [[ "$source_provider" == google && "$source_host" == imap.gmail.com && "$source_port" == 993 && "$source_security" == tls ]]
+        [[ "$source_port" == 993 && "$source_security" == tls ]] || return 1
+        [[ ( "$source_provider" == google && "$source_host" == imap.gmail.com ) ||
+           ( "$source_provider" == microsoft && "$source_host" == outlook.office365.com ) ]] || return 1
         [[ "$source_user" =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]]
     fi
     [[ "$source_host" =~ ^[[:alnum:]][[:alnum:].-]+[[:alnum:]]$ ]]

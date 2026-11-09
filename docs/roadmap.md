@@ -3,16 +3,22 @@
 Recorded November 8, 2026. This is a gap list, not a promise that all features
 belong in the initial production release.
 
-## Implemented on staging
+## Implemented (deployment status noted below)
 
 - Generic IMAP source: recipient-provided server, secure connection settings,
   username and encrypted password; operator review, preflight and isolated copy
   integration. See generic-imap-source.md. A cross-mailbox live pilot remains
   pending a separate destination credential.
 
+- Local operator sign-in and administrator/operator roles are implemented; first-account
+  provisioning is required. See operator-authentication.md.
+
+- Exchange Online source adapter is implemented for a configured Microsoft Entra
+  tenant. Live validation requires an app registration and test mailbox.
+  See [Exchange Online sources](microsoft-source.md).
+
 ## Remaining capabilities
 
-- Microsoft 365 / Exchange source adapter.
 - Provider-specific OAuth destination connections for Microsoft 365 and Google.
 - Scheduled pre-stage, delta and final cutover passes.
 - CSV imports, mailbox mapping, batches, scheduling and controlled parallel workers.
@@ -24,7 +30,8 @@ belong in the initial production release.
 
 ## Production launch gates
 
-- Production operator authentication, roles and public recipient ingress.
+- Public recipient ingress.
+- Provision the first production administrator and validate sign-in at the production origin.
 - Google OAuth project/audience rollout, managed separately.
 - Infrastructure monitoring and recovery validation; backups remain platform-owned.
 - A representative larger-mailbox pilot before changing runtime or transfer caps.

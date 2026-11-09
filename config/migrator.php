@@ -5,7 +5,6 @@ return [
     'worker_runtime' => env('ARCANE_WORKER_RUNTIME', 'native'),
     'preflight_required' => env('MIGRATOR_PREFLIGHT_REQUIRED', true),
     'start_policy' => env('MIGRATOR_START_POLICY', 'manual'),
-    'operator_login' => env('MIGRATOR_OPERATOR_LOGIN'),
     // Legacy migration fallback; this is not an authorization allowlist.
     'test_google_sources' => env('MIGRATOR_TEST_GOOGLE_SOURCES', ''),
     'test_destinations' => env('MIGRATOR_TEST_DESTINATIONS', '{}'),

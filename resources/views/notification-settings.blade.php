@@ -1,9 +1,9 @@
-@extends('operator-layout')
+@extends('admin-settings')
 @section('title', 'Email notifications')
 @section('body-class', 'operator-ui')
-@section('content')
+@section('settings-content')
 <div class="operator-flow settings-flow">
-    <div class="page-heading"><div><h1>Email notifications</h1><p>Set up email delivery and choose which problems need your attention.</p></div></div>
+    <div class="page-heading"><div><h2>Email notifications</h2><p>Set up email delivery and choose which problems need your attention.</p></div></div>
     @if (session('operator_notice'))<p class="notice notice-success" role="status">{{ session('operator_notice') }}</p>@endif
     @if ($errors->any())
         <div class="notice notice-action" role="alert"><p>Check the notification settings:</p><ul>

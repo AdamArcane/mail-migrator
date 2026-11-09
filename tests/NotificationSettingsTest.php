@@ -15,15 +15,13 @@ use Mockery;
 
 final class NotificationSettingsTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, SignsInOperators;
 
-    private const HEADERS = ['Tailscale-User-Login' => 'operator@example.com'];
     private const PATH = '/operator/settings/notifications';
 
     protected function setUp(): void
     {
         parent::setUp();
-        config(['migrator.operator_login' => 'operator@example.com']);
     }
 
     private function settings(array $overrides = []): array
@@ -39,20 +37,20 @@ final class NotificationSettingsTest extends TestCase
 
     private function save(array $overrides = []): void
     {
-        $this->post(self::PATH, $this->settings($overrides), self::HEADERS)->assertStatus(303);
+        $this->post(self::PATH, $this->settings($overrides), $this->signInOperator())->assertStatus(303);
     }
 
     public function test_admin_settings_and_mutations_require_the_operator_identity(): void
     {
         foreach (['/operator/settings', self::PATH] as $path) {
-            $this->get($path)->assertForbidden();
-            $this->get($path, ['Tailscale-User-Login' => 'other@example.com'])->assertForbidden();
+            $this->guestOperator()->get($path)->assertRedirect('/operator/login');
+            $this->guestOperator()->get($path, ['Tailscale-User-Login' => 'other@example.com'])->assertRedirect('/operator/login');
         }
-        $this->post(self::PATH, $this->settings())->assertForbidden();
-        $this->post(self::PATH.'/test')->assertForbidden();
+        $this->guestOperator()->post(self::PATH, $this->settings())->assertRedirect('/operator/login');
+        $this->guestOperator()->post(self::PATH.'/test')->assertRedirect('/operator/login');
         $this->assertDatabaseCount('notification_settings', 0);
-        $this->get('/operator/settings', self::HEADERS)->assertOk()->assertSee('Set up notifications');
-        $this->get(self::PATH, self::HEADERS)->assertOk()->assertHeader('Cache-Control', 'no-store, private');
+        $this->get('/operator/settings', $this->signInOperator())->assertOk()->assertSee('Email notifications')->assertSee('Settings categories');
+        $this->get(self::PATH, $this->signInOperator())->assertOk()->assertHeader('Cache-Control', 'no-store, private');
     }
 
     public function test_saved_password_is_encrypted_hidden_preserved_and_bound_to_connection(): void
@@ -62,11 +60,11 @@ final class NotificationSettingsTest extends TestCase
         $this->assertNotSame($this->settings()['smtp_password'], $settings['smtp_password']);
         $this->assertSame($this->settings()['smtp_password'], Crypt::decryptString($settings['smtp_password']));
         $this->assertSame(['first@example.com', 'second@example.com'], $settings['recipients']);
-        $this->get(self::PATH, self::HEADERS)->assertOk()->assertSee('A password is saved')
+        $this->get(self::PATH, $this->signInOperator())->assertOk()->assertSee('A password is saved')
             ->assertDontSee($this->settings()['smtp_password'])->assertDontSee($settings['smtp_password']);
         $this->save(['smtp_password' => '']);
         $this->assertSame($settings['smtp_password'], NotificationSettings::get()['smtp_password']);
-        $this->post(self::PATH, $this->settings(['host' => 'other.example.com', 'smtp_password' => '']), self::HEADERS)
+        $this->post(self::PATH, $this->settings(['host' => 'other.example.com', 'smtp_password' => '']), $this->signInOperator())
             ->assertSessionHasErrors('smtp_password');
         $this->assertSame('smtp.example.com', NotificationSettings::get()['host']);
         $this->save(['username' => '', 'smtp_password' => '', 'clear_password' => '1']);
@@ -75,13 +73,13 @@ final class NotificationSettingsTest extends TestCase
 
     public function test_invalid_settings_never_flash_smtp_password_or_allow_header_injection(): void
     {
-        $this->post(self::PATH, $this->settings(['port' => '0', 'from_name' => "Name\r\nBcc: leak@example.com"]), self::HEADERS)
+        $this->post(self::PATH, $this->settings(['port' => '0', 'from_name' => "Name\r\nBcc: leak@example.com"]), $this->signInOperator())
             ->assertSessionHasErrors(['port', 'from_name'])->assertSessionMissing('_old_input.smtp_password');
         $this->assertDatabaseCount('notification_settings', 0);
-        $this->post(self::PATH, $this->settings(['recipients' => 'not-an-email']), self::HEADERS)
+        $this->post(self::PATH, $this->settings(['recipients' => 'not-an-email']), $this->signInOperator())
             ->assertSessionHasErrors('recipient_list.0')->assertSessionMissing('_old_input.smtp_password');
-        $this->post(self::PATH, $this->settings(['host' => 'https://smtp.example.com']), self::HEADERS)->assertSessionHasErrors('host');
-        $this->post(self::PATH, $this->settings(['migration_failures' => '0', 'operational_failures' => '0']), self::HEADERS)
+        $this->post(self::PATH, $this->settings(['host' => 'https://smtp.example.com']), $this->signInOperator())->assertSessionHasErrors('host');
+        $this->post(self::PATH, $this->settings(['migration_failures' => '0', 'operational_failures' => '0']), $this->signInOperator())
             ->assertSessionHasErrors('enabled');
     }
 
@@ -93,9 +91,9 @@ final class NotificationSettingsTest extends TestCase
             $settings['recipients'] === ['first@example.com', 'second@example.com']
             && $subject === 'Mail migrator test notification' && ! str_contains($body, 'password'));
         $this->app->instance(NotificationMailer::class, $mailer);
-        $this->post(self::PATH.'/test', [], self::HEADERS)->assertStatus(303)->assertSessionHas('operator_notice');
+        $this->post(self::PATH.'/test', [], $this->signInOperator())->assertStatus(303)->assertSessionHas('operator_notice');
         $this->assertDatabaseHas('notification_events', ['category' => 'test', 'status' => 'sent', 'attempts' => 1]);
-        $this->post(self::PATH.'/test', [], self::HEADERS)->assertSessionHasErrors('test');
+        $this->post(self::PATH.'/test', [], $this->signInOperator())->assertSessionHasErrors('test');
         $this->assertDatabaseCount('notification_events', 1);
     }
 
@@ -105,8 +103,8 @@ final class NotificationSettingsTest extends TestCase
         $mailer = Mockery::mock(NotificationMailer::class);
         $mailer->shouldReceive('send')->once()->andThrow(new \RuntimeException('Raw SMTP secret: fixture-password'));
         $this->app->instance(NotificationMailer::class, $mailer);
-        $this->post(self::PATH.'/test', [], self::HEADERS)->assertSessionHasErrors('test');
-        $this->get(self::PATH, self::HEADERS)->assertOk()->assertSee('Delivery failed')->assertDontSee('fixture-password');
+        $this->post(self::PATH.'/test', [], $this->signInOperator())->assertSessionHasErrors('test');
+        $this->get(self::PATH, $this->signInOperator())->assertOk()->assertSee('Delivery failed')->assertDontSee('fixture-password');
         $event = DB::table('notification_events')->first();
         $this->assertSame('failed', $event->status);
         $this->assertNull($event->next_attempt_at);
@@ -275,7 +273,7 @@ final class NotificationSettingsTest extends TestCase
         $this->assertDatabaseHas('notification_events', ['id' => $migrationEvent, 'status' => 'pending']);
         $this->assertSame($settings['smtp_password'], NotificationSettings::get()['smtp_password']);
         $this->assertDatabaseMissing('notification_incidents', ['key' => 'backup_failed']);
-        $this->get(self::PATH, self::HEADERS)->assertOk()->assertSee('Migration dispatcher problems')
+        $this->get(self::PATH, $this->signInOperator())->assertOk()->assertSee('Migration dispatcher problems')
             ->assertDontSee('Backup, restore-check');
     }
 }

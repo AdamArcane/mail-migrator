@@ -17,14 +17,14 @@ use Illuminate\Support\Str;
 
 final class ImapSourceTest extends TestCase
 {
-    use RefreshDatabase;
-    private const HEADERS = ['Tailscale-User-Login' => 'operator@example.com'];
+    use RefreshDatabase, SignsInOperators;
+
     private const FOLDERS = [['name' => 'INBOX', 'delimiter' => '/', 'selectable' => true]];
 
     protected function setUp(): void
     {
         parent::setUp();
-        config(['app.url' => 'https://localhost', 'migrator.operator_login' => 'operator@example.com',
+        config(['app.url' => 'https://localhost',
             'migrator.start_policy' => 'manual', 'migrator.preflight_required' => true,
             'google-oauth.client_id' => 'fixture.apps.googleusercontent.com', 'google-oauth.client_secret' => 'fixture']);
         Http::preventStrayRequests();
@@ -60,11 +60,11 @@ final class ImapSourceTest extends TestCase
 
     private function queue(object $job): string
     {
-        $this->get('/operator/requests/'.$job->id, self::HEADERS)->assertOk()->assertSee('imap.example.com')->assertSee('CaseUser')->assertDontSee($this->details()['source_password']);
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('imap.example.com')->assertSee('CaseUser')->assertDontSee($this->details()['source_password']);
         $this->post('/operator/requests/'.$job->id.'/start', [
             'source_review_token' => SourceMailbox::reviewToken($job->id, $job), 'destination' => 'new',
             'host' => 'mx.example.com', 'login' => 'destination', 'password' => 'destination-fixture', 'folders' => ['INBOX'],
-        ], self::HEADERS)->assertStatus(303);
+        ], $this->signInOperator())->assertStatus(303);
         return DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope');
     }
 
@@ -95,7 +95,7 @@ final class ImapSourceTest extends TestCase
     public function test_imap_works_without_google_oauth_configuration(): void
     {
         config(['google-oauth.client_secret' => null]);
-        $this->post('/operator/invites', ['name' => 'IMAP without Google'], self::HEADERS)->assertStatus(303);
+        $this->post('/operator/invites', ['name' => 'IMAP without Google'], $this->signInOperator())->assertStatus(303);
         $job = $this->connect();
         $this->assertTrue(SourceConnection::usable($job));
     }
@@ -113,7 +113,7 @@ final class ImapSourceTest extends TestCase
         $this->artisan('migrator:imap-test', $this->args($job, 'heartbeat', $attempt, $scope) + ['--phase' => 'preview'])->assertExitCode(0);
         $this->artisan('migrator:imap-test', $this->args($job, 'progress', $attempt, $scope) + ['--total' => '2'])->assertExitCode(0);
         $this->artisan('migrator:imap-test', $this->args($job, 'preflight-succeeded', $attempt, $scope))->assertExitCode(0);
-        $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], $this->signInOperator())->assertStatus(303);
         $copy = (string) Str::uuid();
         $this->artisan('migrator:imap-test', $this->args($job, 'claim-queued-google', $copy, $scope))->assertExitCode(0);
         $limits = json_decode(DB::table('migration_attempts')->where('id', $copy)->value('limits'), true);
@@ -173,7 +173,7 @@ final class ImapSourceTest extends TestCase
     {
         $job = $this->connect();
         $scope = $this->queue($job);
-        $this->post('/operator/requests/'.$job->id.'/cancel', [], self::HEADERS)->assertStatus(303);
+        $this->post('/operator/requests/'.$job->id.'/cancel', [], $this->signInOperator())->assertStatus(303);
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'cancelled', 'imap_password' => null]);
         $job = $this->connect();
         DB::table('migration_requests')->where('id', $job->id)->update(['expires_at' => now()]);
@@ -239,7 +239,7 @@ final class ImapSourceTest extends TestCase
         $this->post('/operator/requests/'.$job->id.'/start', [
             'source_review_token' => SourceMailbox::reviewToken($job->id, $job), 'destination' => 'new',
             'host' => 'imap.example.com', 'login' => 'CaseUser', 'password' => 'fixture', 'folders' => ['INBOX'],
-        ], self::HEADERS)->assertSessionHasErrors('destination');
+        ], $this->signInOperator())->assertSessionHasErrors('destination');
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'awaiting_start', 'test_job_scope' => null]);
     }
 

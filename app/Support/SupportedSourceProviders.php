@@ -4,12 +4,14 @@ namespace App\Support;
 
 use App\Http\GoogleConsentController;
 use App\Http\ImapSourceController;
+use App\Http\MicrosoftConsentController;
 
 final class SupportedSourceProviders
 {
     // Only list providers with an implemented authorization handler.
     private const PROVIDERS = [
         'google' => ['name' => 'Google', 'controller' => GoogleConsentController::class],
+        'microsoft' => ['name' => 'Microsoft 365 / Exchange Online', 'controller' => MicrosoftConsentController::class],
         'imap' => ['name' => 'Other email (IMAP)', 'controller' => ImapSourceController::class],
     ];
 

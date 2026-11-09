@@ -93,16 +93,14 @@ packages the runtime dependencies in images.
 
 Setup installs and starts the runtime; it cannot supply your account credentials.
 
-- **Operator console:** current operator authentication uses the verified
-  `Tailscale-User-Login` header from Tailscale Serve. Configure
-  `MIGRATOR_OPERATOR_LOGIN` in `.env`, expose the loopback listener through your
-  own Tailscale Serve instance, and set `APP_URL` to its HTTPS origin and
-  `SESSION_SECURE_COOKIE=true`. Then visit `/operator`. Until configured,
-  `/operator` returns 403; setup does not bypass authentication. Tailscale needs
-  your own account and is configured separately. See [deployment/access guidance](docs/deployment.md).
-- **Google:** configure your own OAuth client ID/secret and matching callback URL
-  before connecting Google accounts. Password-based IMAP sources do not require
-  Google credentials.
+- **Operator console:** provision an administrator with
+  `php artisan migrator:operator admin@example.com --role=admin`, then sign in at
+  `/operator/login`. Passwords are prompted securely; no default account is created.
+  Set `APP_URL` to your HTTPS origin. Production sessions require HTTPS.
+  See [operator authentication and roles](docs/operator-authentication.md).
+- **OAuth:** set the Google and Microsoft 365 app credentials under **Settings → OAuth**
+  and register the callback URLs shown there. Saved client secrets are encrypted.
+  Environment variables remain the fallback for providers without saved settings.
 - **Notifications:** SMTP settings and alert recipients are optional and are
   configured through the operator console.
 

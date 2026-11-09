@@ -210,7 +210,7 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                 ->where('status', $action === 'claim-google' ? 'awaiting_start' : ($action === 'claim-preflight-google' ? 'preflight_requested' : 'test_requested'))->where('expires_at', '>', $now)
                 ->where(fn ($credentials) => $credentials
                     ->where(fn ($imap) => $imap->where('source_provider', 'imap')->whereNotNull('imap_password'))
-                    ->orWhere(fn ($google) => $google->where('source_provider', 'google')->where('google_token_expires_at', '>', $now->copy()->addMinutes(5))));
+                    ->orWhere(fn ($google) => $google->whereIn('source_provider', ['google', 'microsoft'])->where('google_token_expires_at', '>', $now->copy()->addMinutes(5))));
             if ($action === 'claim-google') {
                 // The direct runner is reserved for legacy CLI invitations.
                 $claim->where('source_provider', 'google')->whereNull('operator_invitation_token')->whereNull('test_job_scope');
@@ -219,7 +219,7 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             $imapSource = $job !== null && SourceConnection::isImap($job);
             $encrypted = $imapSource ? $job->imap_password : ($job->google_token ?? null);
             if ($encrypted === null) {
-                $this->error('An eligible Google test request needs fresh browser consent.');
+                $this->error('An eligible source connection is required.');
 
                 return 1;
             }
@@ -491,3 +491,43 @@ Artisan::command('migrator:check-notifications', function (EmailAlerts $alerts):
 Artisan::command('migrator:dev {action=start} {--host=127.0.0.1} {--port=8080} {--background}', function (): int {
     return (new \App\Support\DevelopmentRuntime)->command($this);
 })->purpose('Start, stop or inspect the web app, Laravel queue and scheduler');
+
+Artisan::command('migrator:operator {email?} {--role= : admin or operator} {--disable : Disable access} {--password : Set or reset password}', function (): int {
+    if (! $this->argument('email')) {
+        $this->table(['Email', 'Role', 'Enabled'], \App\Models\Operator::orderBy('email')->get()->map(fn ($user) => [$user->email, $user->role, $user->enabled ? 'yes' : 'no'])->all());
+        return 0;
+    }
+    $email = strtolower(trim($this->argument('email')));
+    $role = $this->option('role');
+    if (! filter_var($email, FILTER_VALIDATE_EMAIL) || ($role !== null && ! in_array($role, ['admin', 'operator'], true))) {
+        $this->error('Use a valid email and role (admin or operator).');
+        return 1;
+    }
+    $existing = \App\Models\Operator::where('email', $email)->first();
+    $password = null;
+    if (! $existing || $this->option('password')) {
+        $password = $this->secret('New password (at least 15 characters)');
+        if (! is_string($password) || strlen($password) < 15 || strlen($password) > 72 || $password !== $this->secret('Confirm password')) {
+            $this->error('Passwords must match and contain 15–72 characters.');
+            return 1;
+        }
+    }
+    return DB::transaction(function () use ($email, $role, $password): int {
+        $user = \App\Models\Operator::where('email', $email)->first() ?? new \App\Models\Operator;
+        $nextRole = $role ?? $user->role ?? 'operator';
+        $enabled = ! $this->option('disable');
+        if ($user->exists && $user->enabled && $user->role === 'admin' && (! $enabled || $nextRole !== 'admin')
+            && \App\Models\Operator::where('role', 'admin')->where('enabled', true)->where('id', '!=', $user->id)->count() === 0) {
+            $this->error('Cannot disable or demote the last enabled administrator.');
+            return 1;
+        }
+        $user->email = $email;
+        $user->role = $nextRole;
+        $user->enabled = $enabled;
+        if ($password !== null) { $user->password = $password; }
+        $user->session_version = bin2hex(random_bytes(32));
+        $user->save();
+        $this->info('Operator saved. Existing sessions for this account have been revoked.');
+        return 0;
+    });
+})->purpose('List or provision operator accounts; passwords are prompted securely');

@@ -25,7 +25,7 @@ final class AdminSettingsController
     {
         OperatorAccess::authorize($request);
 
-        return response()->view('admin-settings', ['enabled' => NotificationSettings::get()['enabled']], headers: self::HEADERS);
+        return $this->notifications($request);
     }
 
     public function notifications(Request $request): Response

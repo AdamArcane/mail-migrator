@@ -10,12 +10,14 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->trimStrings(except: ['folders.*', 'smtp_password', 'source_password']);
+        // Tailscale Serve terminates HTTPS and forwards to the loopback listener.
+        $middleware->trustProxies(at: ['127.0.0.1', '::1'], headers: \Illuminate\Http\Request::HEADER_X_FORWARDED_PROTO);
+        $middleware->trimStrings(except: ['folders.*', 'smtp_password', 'source_password', 'oauth_client_secret']);
         $middleware->trustHosts(at: fn () => [
             '^'.preg_quote(parse_url(config('app.url'), PHP_URL_HOST) ?: 'localhost', '/').'$',
         ], subdomains: false);
     })
     ->withExceptions(function (\Illuminate\Foundation\Configuration\Exceptions $exceptions): void {
-        $exceptions->dontFlash(['smtp_password', 'source_password']);
+        $exceptions->dontFlash(['password', 'password_confirmation', 'smtp_password', 'source_password', 'oauth_client_secret']);
     })
     ->create();
