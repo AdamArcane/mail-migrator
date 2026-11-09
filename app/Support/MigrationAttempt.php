@@ -47,12 +47,16 @@ final class MigrationAttempt
     public static function heartbeat(string $id, string $requestId, ?string $phase = null): bool
     {
         $query = self::live($id, $requestId);
-        $attempt = $query->first(['hard_deadline_at']);
+        $attempt = $query->first(['hard_deadline_at', 'phase']);
         if ($attempt === null) {
             return false;
         }
         $deadline = now()->addSeconds(WorkerLimits::LEASE_SECONDS)->min(\Illuminate\Support\Carbon::parse($attempt->hard_deadline_at));
-        return $query->update(['deadline_at' => $deadline, 'last_heartbeat_at' => now(), 'phase' => $phase]) === 1;
+        $values = ['deadline_at' => $deadline, 'last_heartbeat_at' => now(), 'phase' => $phase];
+        if ($phase !== $attempt->phase) {
+            $values += ['current_folder_index' => null, 'current_folder_slot' => null];
+        }
+        return $query->where('phase', $attempt->phase)->update($values) === 1;
     }
 
     public static function recover(): int

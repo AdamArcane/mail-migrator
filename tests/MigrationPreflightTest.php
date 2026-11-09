@@ -96,6 +96,23 @@ final class MigrationPreflightTest extends TestCase
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'test_running', 'destination_password' => null]);
     }
 
+    public function test_requeued_preflight_shows_waiting_without_progress_from_previous_check(): void
+    {
+        $job = $this->job();
+        $attempt = $this->ready($job);
+        $setup = '/operator/requests/'.$job->id;
+        $this->post($setup.'/preflight/reset', [], $this->signInOperator())->assertStatus(303);
+        $this->queue($job);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'active_attempt_id' => $attempt]);
+
+        $page = $this->get($setup, $this->signInOperator())->assertOk()->assertSee('Waiting for a worker')
+            ->assertSee('Leave queue and edit setup')->assertDontSee('Review setup and repeat preflight');
+        $document = new \DOMDocument();
+        @$document->loadHTML($page->getContent());
+        $xpath = new \DOMXPath($document);
+        $this->assertCount(0, $xpath->query('//ol[@aria-label="Preflight steps"]/li[@aria-current or @class="is-complete"]'));
+    }
+
     public function test_folder_editor_requires_a_resolved_plan_and_pins_it_to_the_copy_scope(): void
     {
         config(['migrator.preflight_required' => false]);
@@ -103,7 +120,14 @@ final class MigrationPreflightTest extends TestCase
         $this->queue($job, ['destination_root' => 'Imported', 'folder_overrides' => '[]']);
         $attempt = (string) Str::uuid();
         $this->artisan('migrator:imap-test', $this->args($job, 'claim-preflight-google', $attempt))->assertSuccessful();
+        $folder = $this->args($job, 'preflight-folder', $attempt) + ['--folder-index' => '1', '--folder-slot' => '0'];
+        $this->artisan('migrator:imap-test', $folder)->assertExitCode(1);
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Checking mailbox connections');
         $this->artisan('migrator:imap-test', $this->args($job, 'heartbeat', $attempt) + ['--phase' => 'preview'])->assertSuccessful();
+        $this->artisan('migrator:imap-test', array_replace($folder, ['--folder-slot' => '1']))->assertExitCode(1);
+        $this->artisan('migrator:imap-test', $folder)->assertSuccessful();
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()
+            ->assertSee('Analyzing selected folders')->assertSee('Folder 1 of 1')->assertDontSee('Start migration');
         $this->artisan('migrator:imap-test', $this->args($job, 'progress', $attempt) + ['--total' => '12'])->assertSuccessful();
         $this->artisan('migrator:imap-test', $this->args($job, 'preflight-succeeded', $attempt))->assertExitCode(1);
         $plan = ['separator' => '.', 'namespace' => 'INBOX.', 'paths' => [

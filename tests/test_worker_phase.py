@@ -57,6 +57,19 @@ class WorkerPhaseTest(unittest.TestCase):
 
 
 class ProgressReaderTest(unittest.TestCase):
+    def test_preview_folder_progress_matches_only_approved_source_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = pathlib.Path(directory) / 'preview.log'
+            log.write_bytes(b'Folder     1/2 [INBOX]                 -> [Imported/INBOX]\n'
+                            b'Folder     2/2 [unapproved]            -> [Imported/Other]\n')
+            reader = phase.ProgressReader(log, 'preview', ['Caf&AOk-', 'INBOX'])
+            reader.read()
+            self.assertEqual(reader.folder, (1, 1))
+            with log.open('ab') as output:
+                output.write('Folder     2/2 [Caf&AOk-] = [Café]      -> [Imported/Cafe]\n'.encode())
+            reader.read()
+            self.assertEqual(reader.folder, (2, 0))
+
     def test_preview_uses_planned_new_copies_including_zero(self):
         with tempfile.TemporaryDirectory() as directory:
             log = pathlib.Path(directory) / 'preview.log'
@@ -71,19 +84,23 @@ class ProgressReaderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             log = pathlib.Path(directory) / 'copy.log'
             event = b'msg Folder/12 {300} copied to Folder/34 1.00 msgs/s  300 B/s 300 B copied ETA: 0 s 9/10 msgs left\n'
-            log.write_bytes(event + event[:20])
-            reader = phase.ProgressReader(log, 'copy')
+            log.write_bytes(b'Folder     1/2 [INBOX] -> [INBOX]\n' + event + event[:20])
+            reader = phase.ProgressReader(log, 'copy', ['Archive', 'INBOX'])
             self.assertEqual(reader.read(), ('--copied=', 1))
+            self.assertEqual(reader.folder, (1, 1))
             self.assertEqual(reader.read(), ('--copied=', 1))
             with log.open('ab') as output:
-                output.write(event[20:] + b'Messages transferred : 2\n')
+                output.write(event[20:] + b'Folder     2/2 [Archive] -> [Archive]\nMessages transferred : 2\n')
             self.assertEqual(reader.read(), ('--copied=', 2))
+            self.assertEqual(reader.folder, (2, 0))
 
     def test_verification_never_overwrites_copy_progress(self):
         with tempfile.TemporaryDirectory() as directory:
             log = pathlib.Path(directory) / 'rerun.log'
-            log.write_bytes(b'Messages transferred : 0\n')
-            self.assertIsNone(phase.ProgressReader(log, 'rerun').read())
+            log.write_bytes(b'Folder     1/1 [INBOX] -> [INBOX]\nMessages transferred : 0\n')
+            reader = phase.ProgressReader(log, 'rerun', ['INBOX'])
+            self.assertIsNone(reader.read())
+            self.assertEqual(reader.folder, (1, 0))
 
     def test_noise_and_large_unterminated_lines_do_not_become_counts(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -10,7 +10,9 @@
                 if (response.ok) {
                     const page = new DOMParser().parseFromString(await response.text(), 'text/html');
                     const updated = page.querySelector('#migration-progress');
-                    if (updated && !current.isEqualNode(updated)) current.replaceWith(updated);
+                    if (!updated) return;
+                    // Keep the fetched progress panel inside its card for the card update below.
+                    if (!current.isEqualNode(updated)) current.replaceWith(updated.cloneNode(true));
                     for (const selector of ['[data-migration-feedback]', '[data-migration-status]', '[data-migration-detail]', '[data-migration-actions]', '[data-migration-stages]', '[data-attempt-history]' ]) {
                         const previous = document.querySelector(selector);
                         const next = page.querySelector(selector);

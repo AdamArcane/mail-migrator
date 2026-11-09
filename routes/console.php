@@ -115,7 +115,7 @@ Artisan::command('migrator:revoke {id}', function (): int {
     return 0;
 })->purpose('Revoke a test invitation and status access');
 
-Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--rerun-copied=} {--reason=} {--scope-hash=} {--attempt=} {--phase=} {--total=} {--folder-plan}', function (): int {
+Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--rerun-copied=} {--reason=} {--scope-hash=} {--attempt=} {--phase=} {--total=} {--folder-plan} {--folder-index=} {--folder-slot=}', function (): int {
     $action = $this->argument('action');
     $workerAttempt = (string) $this->option('attempt');
     if (! preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D', $workerAttempt)) {
@@ -184,6 +184,15 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             return \App\Support\MigrationProgress::report($this->argument('id'), $attempt,
                 $total === null ? null : (int) $total, $copied === null ? null : (int) $copied) ? 0 : 1;
         }
+        if (in_array($action, ['preflight-folder', 'folder-progress'], true)) {
+            $phase = $action === 'preflight-folder' ? 'preview' : (string) $this->option('phase');
+            $index = $this->option('folder-index') ?? '';
+            $slot = $this->option('folder-slot') ?? '';
+            if (! preg_match('/^[0-9]{1,3}$/D', $index) || ! preg_match('/^[0-9]{1,3}$/D', $slot)) {
+                return 1;
+            }
+            return \App\Support\MigrationProgress::reportFolder($this->argument('id'), $attempt, $phase, (int) $index, (int) $slot) ? 0 : 1;
+        }
         if ($action === 'preflight-succeeded') {
             $plan = null;
             if ($this->option('folder-plan')) {
@@ -211,8 +220,10 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             }
             if ($action === 'metadata') {
                 $limits = json_decode($active->limits, true, flags: JSON_THROW_ON_ERROR);
-                $plan = TestJobScope::decode($active->scope)['resolved_folder_plan'] ?? null;
+                $activeScope = TestJobScope::decode($active->scope);
+                $plan = $activeScope['resolved_folder_plan'] ?? null;
                 if ($plan !== null) $limits['resolved_folder_plan'] = $plan;
+                $limits['folders'] = $activeScope['folders'] ?? [];
                 $this->line(json_encode($limits + ['hard_deadline' => strtotime($active->hard_deadline_at), 'kind' => $active->kind], JSON_THROW_ON_ERROR));
             } elseif ($action === 'renew-token') {
                 $credentials = $request->first(['google_token', 'google_token_expires_at']);

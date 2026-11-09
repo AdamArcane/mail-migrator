@@ -33,14 +33,29 @@ def rotate_access_token(directory, token, expires):
 
 
 class ProgressReader:
-    """Read numeric progress from a private log; never return mailbox content."""
-    def __init__(self, path, phase):
+    """Read counts and match log entries against the selected source folders."""
+    def __init__(self, path, phase, folders=()):
         self.path = path
         self.phase = phase
         self.offset = 0
         self.pending = b''
         self.total = None
         self.copied = 0
+        self.folders = [b'[' + folder.encode('utf-8') + b']' for folder in folders]
+        self.folder = None
+
+    def read_folder(self, line):
+        match = re.match(rb'^Folder +([0-9]{1,3})/([0-9]{1,3}) (\[.*)', line)
+        if not match:
+            return
+        index, total = int(match[1]), int(match[2])
+        if not 1 <= index <= total or total != len(self.folders):
+            return
+        row = match[3]
+        slots = [slot for slot, name in enumerate(self.folders) if row.startswith(name)
+                 and re.match(rb'^(?: +-> | = \[)', row[len(name):])]
+        if len(slots) == 1 and (self.folder is None or index > self.folder[0]):
+            self.folder = (index, slots[0])
 
     def read(self):
         if not self.path.exists():
@@ -52,6 +67,8 @@ class ProgressReader:
                 lines = (self.pending + chunk).split(b'\n')
                 self.pending = lines.pop()[-16384:]
                 for line in lines:
+                    if self.folders:
+                        self.read_folder(line)
                     if self.phase == 'preview':
                         match = re.fullmatch(rb'Messages transferred +: 0[ \t]+\(could be ([0-9]{1,9}) without --dry mode\)\s*', line)
                         if match:
@@ -162,13 +179,15 @@ def main():
                         raise PhaseFailure('authorization_failed')
                     time.sleep(2)
 
-        reader = ProgressReader(run / (phase + '.log'), phase)
+        track_folders = (phase == 'preview' and limits.get('kind') == 'preflight') or phase in ('copy', 'rerun')
+        reader = ProgressReader(run / (phase + '.log'), phase, limits.get('folders', []) if track_folders else [])
         last_reported = None
+        last_folder = None
         next_report = 0
         next_control = 0
 
         def report_progress(force=False):
-            nonlocal next_report, last_reported, next_control
+            nonlocal next_report, last_reported, next_control, last_folder
             if force or time.monotonic() >= next_control:
                 next_control = time.monotonic() + 5
                 if artisan('check').returncode != 0:
@@ -177,6 +196,10 @@ def main():
                 return
             next_report = time.monotonic() + 5
             progress = reader.read()
+            if reader.folder is not None and reader.folder != last_folder:
+                index, slot = reader.folder
+                if artisan('folder-progress', f'--phase={phase}', f'--folder-index={index}', f'--folder-slot={slot}').returncode == 0:
+                    last_folder = reader.folder
             if progress is not None and progress != last_reported:
                 if artisan('progress', progress[0] + str(progress[1])).returncode != 0:
                     raise PhaseFailure('interrupted')

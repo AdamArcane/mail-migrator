@@ -19,6 +19,7 @@
     <section class="operator-card form-card" aria-labelledby="setup-heading" data-migration-status data-state="{{ $job->status }}">
         @php
             [$statusLabel, $statusTone] = \App\Support\MigrationPresentation::status($job);
+            $showTransferTracker = ! $job->archived_at && in_array($job->status, ['test_requested', 'test_running', 'test_succeeded'], true);
         @endphp
         <div class="detail-card-heading"><h2 id="setup-heading">{{ match (true) { str_starts_with($job->status, 'preflight_') => 'Preflight review', in_array($job->status, ['test_requested', 'test_running', 'test_succeeded', 'test_failed', 'pause_requested', 'paused', 'cancel_requested', 'cancelled'], true) => 'Transfer & results', default => 'Migration setup' } }}</h2><x-migration-status-pill :tone="$statusTone" :label="$statusLabel" /></div>
         @include('migration-progress')
@@ -27,13 +28,22 @@
         @endif
         @if ($credentialError)<p class="notice notice-action" role="alert">{{ $credentialError }}</p>@endif
         @php
+            $showPreflight = in_array($job->status, ['preflight_requested', 'preflight_running', 'preflight_ready', 'preflight_failed'], true);
             $showSetupPanels = $job->status === 'awaiting_start' && ! $job->archived_at && $active
                 && $fresh && $sourceApproved && $enabled && $retryScope === null && ! empty($selectableFolderNames);
         @endphp
-        @unless ($showSetupPanels)
+        @if (($showPreflight || $showTransferTracker) && $scope !== null)
+            <x-migration-panel-section title="Mailboxes and selected folders" class="preflight-scope">
+                <x-slot:summary>{{ count($scope['folders']) }} selected</x-slot:summary>
+                @include('migration-source-summary')
+                <p><strong>Migration destination:</strong> {{ $scope['destination'] }} · {{ $scope['destination_host'] }}</p>
+                <p><strong>Saved folders:</strong> {{ implode(', ', array_map(\App\Support\SourceFolders::displayName(...), $scope['folders'])) }}</p>
+                @include('copy-controls-summary', ['copyScope' => $scope])
+            </x-migration-panel-section>
+        @elseif (! $showSetupPanels)
             @include('migration-source-summary')
-        @endunless
-        @if ($scope !== null && $job->status !== 'awaiting_start')
+        @endif
+        @if (! $showPreflight && ! $showTransferTracker && $scope !== null && $job->status !== 'awaiting_start')
             <div class="scope-summary">
                 <p><strong>Migration destination:</strong> {{ $scope['destination'] }} · {{ $scope['destination_host'] }}</p>
                 <p><strong>Saved folders:</strong> {{ implode(', ', array_map(\App\Support\SourceFolders::displayName(...), $scope['folders'])) }}</p>
@@ -71,15 +81,9 @@
             <p>Reconnect the source mailbox before continuing.</p>
         @elseif ($job->status === 'awaiting_start' && ! $enabled)
             <p>Manual start is unavailable.</p>
-        @elseif (in_array($job->status, ['preflight_requested', 'preflight_running', 'preflight_ready', 'preflight_failed'], true))
-            <h3>Migration preflight</h3>
-            @if ($job->status === 'preflight_requested')
-                <p>Preflight queued. No messages will be copied.</p>
-            @elseif ($job->status === 'preflight_running')
-                <p>Checking connections and previewing the selected folders. No messages will be copied.</p>
-            @elseif ($job->status === 'preflight_failed')
-                <p role="alert">Preflight needs review. {{ (\App\Support\TestFailure::tryFrom($job->test_failure_reason ?? '') ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
-            @elseif ($preflight)
+        @elseif ($showPreflight)
+            @if ($job->status === 'preflight_ready' && $preflight)
+                <h3>Preflight results</h3>
                 <p><strong>Estimated new messages:</strong> {{ number_format($preflight->messages_total) }}</p>
                 @php
                     $checkedLimits = json_decode($preflight->limits, true, flags: JSON_THROW_ON_ERROR);
@@ -123,9 +127,10 @@
             @endif
             @if (in_array($job->status, ['preflight_requested', 'preflight_ready'], true)
                 || ($job->status === 'preflight_failed' && $job->test_failure_reason === 'folder_mapping_conflict'))
-                <form method="post" action="{{ route('operator.preflight.reset', ['id' => $job->id], false) }}">
+                <form class="preflight-setup-actions" method="post" action="{{ route('operator.preflight.reset', ['id' => $job->id], false) }}">
                     @csrf
-                    <button class="button button-secondary" type="submit">Review setup and repeat preflight</button>
+                    <button class="button button-secondary" type="submit">{{ $job->status === 'preflight_requested'
+                        ? 'Leave queue and edit setup' : 'Review setup and repeat preflight' }}</button>
                 </form>
             @endif
         @elseif ($job->status === 'awaiting_start' && $retryScope !== null)
@@ -311,11 +316,8 @@
                     <div class="form-actions"><button type="submit">{{ $preflightRequired ? 'Run preflight' : 'Start migration' }}</button></div>
                 </form>
             @endunless
-        @else
+        @elseif (! $showTransferTracker)
             <p>{{ match ($job->status) {
-                'test_requested' => 'Queued',
-                'test_running' => 'Copy in progress',
-                'test_succeeded' => 'Migration complete',
                 'test_failed' => 'Migration needs review',
                 default => 'Pending',
             } }}</p>
@@ -338,7 +340,9 @@
             <p>{{ number_format($job->test_messages_copied) }} copied · {{ number_format($job->test_messages_skipped) }} skipped · {{ number_format($job->test_rerun_copied) }} copied on rerun</p>
         @endif
         @if (in_array($job->status, ['test_failed', 'preflight_failed', 'cancelled'], true))
-            <p>{{ (\App\Support\TestFailure::tryFrom($job->test_failure_reason ?? '') ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
+            @unless ($showPreflight)
+                <p>{{ (\App\Support\TestFailure::tryFrom($job->test_failure_reason ?? '') ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
+            @endunless
             @if (! $job->archived_at && $active && $enabled)
                 @if ($fresh && $job->status !== 'cancelled')
                     <p>The saved source connection can be reused. The recipient does not need to reconnect.</p>

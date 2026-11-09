@@ -24,7 +24,11 @@
     if ($compact && $job->status === 'test_running') $label = 'Migration in progress';
 @endphp
 <section id="migration-progress" class="migration-progress" data-poll="{{ $poll ? 'true' : 'false' }}" aria-label="Migration progress" aria-live="polite">
-    @if ($running || $progress)
+    @if (! $compact && empty($job->archived_at) && in_array($job->status, ['preflight_requested', 'preflight_running', 'preflight_ready', 'preflight_failed'], true))
+        @include('migration-preflight-progress')
+    @elseif ($showTransferTracker ?? false)
+        @include('migration-transfer-progress')
+    @elseif ($running || $progress)
         @if (! $compact || ! ($job->google_oauth ?? true))<p><strong>{{ $label }}</strong></p>@endif
         @if (! $compact && $job->status === 'test_failed' && isset($progress->failure_reason))
             <p role="alert">{{ (\App\Support\TestFailure::tryFrom($progress->failure_reason) ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
@@ -58,7 +62,7 @@
             <progress aria-label="{{ $label }}"></progress>
         @endif
         @if (! $compact && $phase === 'rerun' && $running)<p>Copy finished. Checking that no additional copies are needed.</p>@endif
-        @if (! $compact && $progress?->progress_updated_at && $running)<p class="progress-note">Last count update {{ $progress->progress_updated_at }} UTC</p>@endif
+        @if (! $compact && $progress?->progress_updated_at && $running)<p class="progress-note">Last progress update {{ $progress->progress_updated_at }} UTC</p>@endif
     @endif
 </section>
 <script src="/migration-progress.js" defer></script>

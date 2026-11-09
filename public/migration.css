@@ -399,6 +399,24 @@ body.workspace-ui { padding: 0; background: var(--canvas); color: var(--ink); fo
 .folder-editor-actions { justify-content: flex-end; margin-top: 8px; }
 .folder-mapping-warning { font-size: .8125rem; }
 .preflight-folder-plan td { overflow-wrap: anywhere; }
+.phase-tracker { padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas); }
+.phase-tracker-title { display: flex; align-items: flex-start; gap: 10px; }
+.phase-tracker-title > svg { color: var(--brand); margin-top: 2px; }
+.phase-tracker-title h3 { margin: 0; font-size: 1rem; }
+.phase-steps { display: flex; flex-wrap: wrap; gap: 10px 18px; list-style: none; padding: 0; margin: 14px 0 0; }
+.phase-steps li { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .8125rem; }
+.phase-step-marker { display: inline-grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 50%; background: #fff; }
+.phase-steps .is-current { color: var(--brand); font-weight: 700; }
+.phase-steps .is-current .phase-step-marker { background: var(--brand); color: #fff; }
+.phase-steps .is-complete { color: #1e5438; }
+.phase-steps .needs-attention { color: #643e09; font-weight: 700; }
+.phase-current-folder { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin: 12px 0 4px; overflow-wrap: anywhere; }
+.phase-current-folder span { color: var(--muted); font-size: .8125rem; }
+.phase-tracker .notice { margin: 12px 0 0; }
+.phase-tracker progress { margin-top: 8px; }
+.phase-tracker .transfer-count { margin: 12px 0 0; }
+.preflight-scope { margin-top: 12px; }
+.preflight-setup-actions { margin-top: 12px; }
 @media (max-width: 700px) {
     .folder-checklist { max-height: none; }
     .folder-toolbar > a { margin-inline-start: 0; }

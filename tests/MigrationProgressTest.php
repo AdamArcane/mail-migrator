@@ -88,6 +88,40 @@ final class MigrationProgressTest extends TestCase
         $this->get('/migration/'.$job['id'])->assertOk()->assertSee('Migration complete')->assertSee('data-poll="false"', false);
     }
 
+    public function test_operator_progress_tracks_copy_and_verification_folders_separately(): void
+    {
+        $job = $this->running();
+        $id = $job['id'];
+        $attempt = $job['attempt'];
+        DB::table('migration_attempts')->where('id', $attempt)->update([
+            'scope' => json_encode([
+                'destination' => 'target@example.com', 'destination_host' => 'imap.example.com',
+                'folders' => ['INBOX', 'Private Archive'],
+            ], JSON_THROW_ON_ERROR),
+        ]);
+        $args = ['id' => $id, 'action' => 'folder-progress', '--attempt' => $attempt];
+        $operator = $this->signInOperator();
+        $url = '/operator/requests/'.$id;
+
+        MigrationAttempt::heartbeat($attempt, $id, 'copy');
+        $this->artisan('migrator:imap-test', $args + ['--phase' => 'copy', '--folder-index' => '2', '--folder-slot' => '1'])->assertExitCode(0);
+        $this->assertFalse(MigrationProgress::reportFolder($id, $attempt, 'copy', 1, 0));
+        $this->assertFalse(MigrationProgress::reportFolder($id, $attempt, 'copy', 2, 2));
+        MigrationAttempt::heartbeat($attempt, $id, 'copy');
+        MigrationProgress::report($id, $attempt, null, 37);
+        $this->get($url, $operator)->assertOk()->assertSee('Copying Private Archive')->assertSee('Folder 2 of 2')->assertSee('37 messages copied');
+        $this->get('/invite/'.$job['token'])->assertStatus(303);
+        $this->get('/migration/'.$id)->assertOk()->assertDontSee('Private Archive');
+        $this->get('/embed/'.$job['token'])->assertOk()->assertDontSee('Private Archive');
+
+        MigrationAttempt::heartbeat($attempt, $id, 'rerun');
+        $this->assertNull(MigrationProgress::forRequest($id)->current_folder_index);
+        $this->assertFalse(MigrationProgress::reportFolder($id, $attempt, 'copy', 2, 1));
+        $this->get($url, $operator)->assertOk()->assertSee('Verifying copied messages')->assertDontSee('Verifying Private Archive');
+        $this->assertTrue(MigrationProgress::reportFolder($id, $attempt, 'rerun', 1, 0));
+        $this->get($url, $operator)->assertOk()->assertSee('Verifying INBOX')->assertSee('Folder 1 of 2')->assertSee('37 messages copied');
+    }
+
     public function test_transfer_limit_reason_is_visible_to_client_and_operator(): void
     {
         $job = $this->running();
