@@ -18,7 +18,7 @@
         }
     });
     mobile.addEventListener('change', () => {
-        const focusWasInNavigation = sidebar.querySelector('nav')?.contains(document.activeElement);
+        const focusWasInNavigation = document.activeElement?.closest('#workspace-navigation, #workspace-account');
         setOpen(false);
         if (mobile.matches && focusWasInNavigation) toggle.focus();
     });

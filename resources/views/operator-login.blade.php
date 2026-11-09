@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · Arcane Mail Migrator</title><link rel="stylesheet" href="/migration.css"></head>
+<html lang="en" data-theme="system"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · Arcane Mail Migrator</title><script src="/workspace-theme.js"></script><link rel="stylesheet" href="/migration.css"></head>
 <body><main class="operator-flow"><section class="operator-card form-card"><h1>Operator sign in</h1>
 @foreach($errors->all() as $error)<p role="alert">{{ $error }}</p>@endforeach
 <form method="post" action="{{ route('login.submit', absolute: false) }}">@csrf
