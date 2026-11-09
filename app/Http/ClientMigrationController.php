@@ -53,11 +53,12 @@ final class ClientMigrationController
     public function saveNote(Request $request, string $id): RedirectResponse
     {
         $job = $this->authorizedJob($request, $id);
-        abort_unless(in_array($job->status, self::NOTE_EDITABLE_STATUSES, true), 409,
+        abort_unless($job->archived_at === null && in_array($job->status, self::NOTE_EDITABLE_STATUSES, true), 409,
             'This migration can no longer accept new notes.');
         $input = $request->validate(['recipient_note' => ['nullable', 'string', 'max:2000']]);
         $note = trim($input['recipient_note'] ?? '');
         $updated = DB::table('migration_requests')->where('id', $id)
+            ->whereNull('archived_at')
             ->where('expires_at', '>', now())
             ->whereIn('status', self::NOTE_EDITABLE_STATUSES)
             ->update(['recipient_note' => $note === '' ? null : $note, 'updated_at' => now()]);
@@ -70,6 +71,7 @@ final class ClientMigrationController
     public function authorizeProvider(Request $request, string $id): RedirectResponse
     {
         $job = $this->authorizedJob($request, $id);
+        abort_if($job->archived_at !== null, 409, 'This migration is archived and read-only.');
         abort_unless($job->google_oauth, 409);
         $providers = array_keys(SupportedSourceProviders::labels());
         $original = \App\Support\SourceConnection::retryScope($id)['source_provider'] ?? null;
@@ -105,7 +107,7 @@ final class ClientMigrationController
         $automatic = $job->start_policy === 'automatic';
 
         $updated = DB::table('migration_requests')
-            ->where('id', $id)
+            ->where('id', $id)->whereNull('archived_at')
             ->where('status', 'awaiting_authorization')
             ->where('google_oauth', false)
             ->where('expires_at', '>', $now)
@@ -129,7 +131,7 @@ final class ClientMigrationController
         $job = DB::table('migration_requests')
             ->where('id', $id)
             ->where('expires_at', '>', now())
-            ->select(['id', 'status', 'start_policy', 'google_oauth', 'mock_provider',
+            ->select(['id', 'status', 'start_policy', 'google_oauth', 'mock_provider', 'archived_at',
                 'google_authorized_email', 'expected_source_email', 'google_token_expires_at',
                 'google_refresh_token_expires_at', 'source_provider', 'imap_profile_id', 'imap_host', 'imap_port', 'imap_security', 'imap_login', 'recipient_note'])
             ->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->selectRaw('imap_password IS NOT NULL AS imap_has_password')->first();

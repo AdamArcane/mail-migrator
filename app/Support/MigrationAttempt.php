@@ -28,7 +28,7 @@ final class MigrationAttempt
         return DB::table('migration_attempts')->where('id', $id)->where('request_id', $requestId)
             ->where('status', 'running')->where('deadline_at', '>', now())->where('hard_deadline_at', '>', now())
             ->whereExists(fn ($request) => $request->selectRaw('1')->from('migration_requests')
-                ->where('migration_requests.id', $requestId)->where('active_attempt_id', $id)
+                ->where('migration_requests.id', $requestId)->whereNull('migration_requests.archived_at')->where('active_attempt_id', $id)
                 ->where(fn ($mode) => $mode
                     ->where(fn ($copy) => $copy->where('migration_requests.status', 'test_running')->where('migration_attempts.kind', 'copy'))
                     ->orWhere(fn ($check) => $check->where('migration_requests.status', 'preflight_running')->where('migration_attempts.kind', 'preflight')))->where('expires_at', '>', now())

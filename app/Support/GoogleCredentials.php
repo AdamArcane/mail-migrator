@@ -55,7 +55,7 @@ final class GoogleCredentials
 
     private static function eligible(string $id, ?string $attempt): Builder
     {
-        $query = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
+        $query = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)->whereNull('archived_at')
             ->where(fn ($provider) => $provider->whereIn('source_provider', ['google', 'microsoft'])->orWhere('source_provider', 'like', 'oauth-%'))->where('expires_at', '>', now())->whereColumn('expected_source_email', 'google_authorized_email');
         if ($attempt === null) {
             return $query->whereIn('status', ['awaiting_start', 'test_requested', 'preflight_requested', 'preflight_ready', 'test_failed', 'preflight_failed']);
@@ -169,6 +169,7 @@ final class GoogleCredentials
             }
             // Never invalidate a new connection that replaced this one during I/O.
             DB::table('migration_requests')->where('id', $id)->where('google_connection_id', $job->google_connection_id)
+                ->whereNull('archived_at')
                 ->where('google_refresh_claim', $claim)->update($values + ['updated_at' => now()]);
             throw $failure;
         }

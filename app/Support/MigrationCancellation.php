@@ -13,7 +13,7 @@ final class MigrationCancellation
     {
         return DB::transaction(function () use ($id): bool {
             $job = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
-                ->where('start_policy', 'manual')->first();
+                ->where('start_policy', 'manual')->whereNull('archived_at')->first();
             if ($job === null) {
                 return false;
             }

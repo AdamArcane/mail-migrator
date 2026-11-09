@@ -1,10 +1,14 @@
 const refreshInterval = 5000;
 const requestRows = '#operator-results';
 
+function isUsingResults(results) {
+    return results.contains(document.activeElement) || document.getElementById('operator-modal')?.open;
+}
+
 async function refreshRequests() {
     try {
         const current = document.querySelector(requestRows);
-        if (document.hidden || !current || current.contains(document.activeElement)) {
+        if (document.hidden || !current || isUsingResults(current)) {
             return;
         }
 
@@ -19,7 +23,7 @@ async function refreshRequests() {
 
         const page = new DOMParser().parseFromString(await response.text(), 'text/html');
         const updated = page.querySelector(requestRows);
-        if (updated && !current.contains(document.activeElement) && !current.isEqualNode(updated)) {
+        if (updated && !isUsingResults(current) && !current.isEqualNode(updated)) {
             current.replaceWith(updated);
         }
     } catch {

@@ -27,6 +27,9 @@
     <main id="workspace-content" tabindex="-1">@yield('content')</main>
     <footer class="page-footer">Arcane Mail Migrator · Your mail, moved with care.</footer>
 </div>
+@include('operator-modal')
 <script src="/workspace-navigation.js" defer></script>
+<script src="/operator-modals.js" defer></script>
+<script src="/operator-links.js" defer></script>
 </body>
 </html>

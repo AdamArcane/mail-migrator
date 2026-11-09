@@ -23,7 +23,7 @@ final class ImapSourceController
 
     private function eligible(string $id): \Illuminate\Database\Query\Builder
     {
-        return DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)->where('start_policy', 'manual')
+        return DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)->where('start_policy', 'manual')->whereNull('archived_at')
             ->whereIn('status', ['awaiting_authorization', 'awaiting_start', 'test_requested', 'preflight_requested', 'preflight_ready', 'preflight_failed', 'test_failed'])
             ->where('expires_at', '>', now());
     }

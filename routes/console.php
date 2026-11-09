@@ -70,6 +70,7 @@ Artisan::command('migrator:start {id}', function (): int {
     $now = now();
     $updated = DB::table('migration_requests')
         ->where('id', $this->argument('id'))
+        ->whereNull('archived_at')
         ->where('start_policy', 'manual')
         ->where('google_oauth', false)
         ->where('status', 'awaiting_start')
@@ -91,6 +92,7 @@ Artisan::command('migrator:revoke {id}', function (): int {
     $now = now();
     $updated = DB::table('migration_requests')
         ->where('id', $this->argument('id'))
+        ->whereNull('archived_at')
         ->where('expires_at', '>', $now)
         ->update(SourceConnection::clear() + [
             'expires_at' => $now,
@@ -123,6 +125,7 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
     if (in_array($action, ['claim-google', 'claim-queued-google', 'claim-preflight-google', 'renew-token'], true)) {
         if ($action !== 'renew-token') {
             $candidate = DB::table('migration_requests')->where('id', $this->argument('id'))
+                ->whereNull('archived_at')
                 ->where('status', $action === 'claim-google' ? 'awaiting_start' : ($action === 'claim-preflight-google' ? 'preflight_requested' : 'test_requested'));
             if ($action === 'claim-google') {
                 $candidate->whereNull('operator_invitation_token')->whereNull('test_job_scope');
@@ -148,6 +151,7 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
         $now = now();
         $request = DB::table('migration_requests')
             ->where('id', $this->argument('id'))
+            ->whereNull('archived_at')
             ->where('start_policy', 'manual');
         $action = $this->argument('action');
 
@@ -399,14 +403,15 @@ Artisan::command('migrator:next-test', function (): void {
     }
     $now = now();
     DB::table('migration_requests')->where('status', 'preflight_ready')
+        ->whereNull('archived_at')
         ->whereIn('active_attempt_id', DB::table('migration_attempts')->where('kind', 'preflight')->where('valid_until', '<=', $now)->select('id'))
         ->update(['status' => 'awaiting_start', 'destination_password' => null, 'approved_preflight_id' => null, 'updated_at' => $now]);
     $cutoff = $now->copy()->addMinutes(5);
     $queued = DB::table('migration_requests')->where('google_oauth', true)
-        ->where('start_policy', 'manual')->whereIn('status', ['test_requested', 'preflight_requested']);
+        ->where('start_policy', 'manual')->whereNull('archived_at')->whereIn('status', ['test_requested', 'preflight_requested']);
     foreach ((clone $queued)->get() as $candidate) {
         if (\Illuminate\Support\Carbon::parse($candidate->expires_at)->isPast() || ! SourceConnection::usable($candidate)) {
-            DB::table('migration_requests')->where('id', $candidate->id)->where('status', $candidate->status)
+            DB::table('migration_requests')->where('id', $candidate->id)->whereNull('archived_at')->where('status', $candidate->status)
                 ->where('google_connection_id', $candidate->google_connection_id)
                 ->where('google_token', $candidate->google_token)->where('imap_password', $candidate->imap_password)
                 ->update(SourceConnection::clear() + ['status' => 'awaiting_start', 'destination_password' => null, 'updated_at' => $now]);
@@ -414,7 +419,7 @@ Artisan::command('migrator:next-test', function (): void {
     }
     foreach ((clone $queued)->where('status', 'test_requested')->get() as $candidate) {
         if (\App\Support\MigrationPreflight::required($candidate) && \App\Support\MigrationPreflight::current($candidate) === null) {
-            DB::table('migration_requests')->where('id', $candidate->id)->where('status', 'test_requested')->update([
+            DB::table('migration_requests')->where('id', $candidate->id)->whereNull('archived_at')->where('status', 'test_requested')->update([
                 'status' => 'awaiting_start', 'approved_preflight_id' => null,
                 'destination_password' => null, 'updated_at' => now(),
             ]);
@@ -429,7 +434,7 @@ Artisan::command('migrator:next-test', function (): void {
 
 Artisan::command('migrator:test-scope {id}', function (): int {
     $job = DB::table('migration_requests')->where('id', $this->argument('id'))
-        ->where('start_policy', 'manual')
+        ->where('start_policy', 'manual')->whereNull('archived_at')
         ->whereIn('status', ['awaiting_start', 'test_requested', 'preflight_requested'])->where('expires_at', '>', now())
         ->first();
     if ($job === null) {
@@ -454,7 +459,7 @@ Artisan::command('migrator:test-scope {id}', function (): int {
 
 Artisan::command('migrator:test-source {id}', function (): int {
     $job = DB::table('migration_requests')->where('id', $this->argument('id'))
-        ->where('start_policy', 'manual')->whereIn('status', ['awaiting_start', 'test_requested', 'preflight_requested'])
+        ->where('start_policy', 'manual')->whereNull('archived_at')->whereIn('status', ['awaiting_start', 'test_requested', 'preflight_requested'])
         ->where('expires_at', '>', now())->where('source_provider', 'google')->first(['expected_source_email', 'google_oauth']);
     if ($job === null || ($job->google_oauth && ! SourceConnection::matches($job))) {
         $this->error('No eligible source mailbox for this request.');

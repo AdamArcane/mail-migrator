@@ -36,7 +36,7 @@ final class EmailAlerts
         if ($settings['migration_failures']) {
             $attempts = DB::table('migration_attempts as attempt')
                 ->join('migration_requests as request', 'request.id', '=', 'attempt.request_id')
-                ->where('request.google_oauth', true)->whereColumn('request.active_attempt_id', 'attempt.id')
+                ->where('request.google_oauth', true)->whereNull('request.archived_at')->whereColumn('request.active_attempt_id', 'attempt.id')
                 ->where(function ($query) use ($settings): void {
                     $query->where(fn ($failed) => $failed->where('attempt.status', 'failed')->where('attempt.finished_at', '>=', $settings['enabled_at']))
                         ->orWhere(fn ($stalled) => $stalled->where('attempt.status', 'running')

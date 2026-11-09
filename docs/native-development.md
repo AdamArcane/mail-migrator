@@ -66,6 +66,13 @@ If the source connection has expired or cannot be renewed, the recipient must
 reconnect before the operator can resume. Cancellation is still available while
 a migration is pausing or paused.
 
+The migrations list has a separate archived view. Archiving preserves the status
+and attempt history, while preventing edits and dispatch until restoration.
+Queued work can resume after restoration. A running or stopping transfer must
+finish before archiving or deleting. Permanent deletion requires typing `DELETE`
+and removes the migration record, attempts, connection events and related alerts;
+messages already copied to a destination mailbox are unaffected.
+
 Useful commands:
 
 ```sh

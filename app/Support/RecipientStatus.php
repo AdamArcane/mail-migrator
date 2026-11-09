@@ -6,6 +6,10 @@ final class RecipientStatus
 {
     public static function for(object $job): array
     {
+        if (! empty($job->archived_at)) {
+            return ['label' => 'Migration archived', 'detail' => 'This migration is archived. Its status and history are available to the operator, but no further changes can be made until it is restored.',
+                'tone' => 'action', 'needs_connection' => false, 'connected' => false];
+        }
         $provider = SourceConnection::label($job);
         $connected = SourceConnection::usable($job);
         $canConnect = in_array($job->status, ['awaiting_authorization', 'awaiting_start', 'test_requested',

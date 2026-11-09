@@ -10,7 +10,7 @@ final class MigrationPause
     {
         return DB::transaction(function () use ($id): bool {
             $job = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
-                ->where('start_policy', 'manual')->first();
+                ->where('start_policy', 'manual')->whereNull('archived_at')->first();
             if ($job === null) return false;
             if (in_array($job->status, ['pause_requested', 'paused'], true)) return true;
             if (! in_array($job->status, ['test_requested', 'test_running'], true)) return false;
@@ -64,7 +64,7 @@ final class MigrationPause
     public static function resume(string $id): bool
     {
         return DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
-            ->where('start_policy', 'manual')->where('status', 'paused')->where('expires_at', '>', now())
+            ->where('start_policy', 'manual')->whereNull('archived_at')->where('status', 'paused')->where('expires_at', '>', now())
             ->update(['status' => 'awaiting_start', 'approved_preflight_id' => null,
                 'destination_password' => null, 'queued_at' => null, 'updated_at' => now()]) === 1;
     }

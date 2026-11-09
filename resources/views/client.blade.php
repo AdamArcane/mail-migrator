@@ -3,7 +3,7 @@
 @section('content')
     <p class="eyebrow">YOUR MAILBOX MIGRATION</p>
     <h1>{{ in_array($job->status, ['awaiting_authorization', 'awaiting_start'], true) ? 'Mail migration invitation' : 'Mail migration' }}</h1>
-    @if (! $job->google_oauth && in_array($job->status, ['awaiting_authorization', 'awaiting_start'], true))
+    @if (! $job->archived_at && ! $job->google_oauth && in_array($job->status, ['awaiting_authorization', 'awaiting_start'], true))
         <p>Connect your mailbox to get started. We’ll handle the migration after you connect.</p>
     @endif
     @include('migration-progress', ['progress' => $progress ?? null, 'compact' => true])
@@ -21,7 +21,10 @@
     </div>
 
     <div class="recipient-status-card" data-migration-status data-state="{{ $job->status }}">
-    @if ($job->google_oauth)
+    @if ($job->archived_at)
+        <h2>Migration archived</h2>
+        <p>This migration is archived and read-only. Please contact the operator if you need it restored.</p>
+    @elseif ($job->google_oauth)
         @php
             $recipientStatus = \App\Support\RecipientStatus::for($job);
         @endphp
@@ -66,7 +69,7 @@
         <p>{{ $providers[$job->mock_provider] }} test authorization recorded. This request will not transfer mail.</p>
     @endif
     </div>
-    @if (in_array($job->status, \App\Http\ClientMigrationController::NOTE_EDITABLE_STATUSES, true))
+    @if (! $job->archived_at && in_array($job->status, \App\Http\ClientMigrationController::NOTE_EDITABLE_STATUSES, true))
         <section class="recipient-status-card" aria-labelledby="recipient-note-heading">
             <h2 id="recipient-note-heading">Note for the migration operator</h2>
             <p>Share folders to leave out, date ranges, or anything else that would help with your migration.</p>

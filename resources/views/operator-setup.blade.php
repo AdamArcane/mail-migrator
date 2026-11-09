@@ -5,7 +5,10 @@
 <div class="operator-flow migration-detail-flow">
     <div class="page-heading">
         <div>
-            <h1>{{ $job->name ?: 'Unnamed migration' }}</h1>
+            <div class="migration-title-row" data-migration-actions>
+                <h1>{{ $job->name ?: 'Unnamed migration' }}</h1>
+                @include('migration-actions-menu')
+            </div>
             <p>Follow the connection, setup, checks, and transfer for this migration.</p>
         </div>
     </div>
@@ -19,6 +22,9 @@
         @endphp
         <div class="detail-card-heading"><h2 id="setup-heading">{{ match (true) { str_starts_with($job->status, 'preflight_') => 'Preflight review', in_array($job->status, ['test_requested', 'test_running', 'test_succeeded', 'test_failed', 'pause_requested', 'paused', 'cancel_requested', 'cancelled'], true) => 'Transfer & results', default => 'Migration setup' } }}</h2><span class="status-pill status-pill--{{ $statusTone }}">{{ $statusLabel }}</span></div>
         @include('migration-progress')
+        @if ($job->archived_at)
+            <p class="notice notice-action" role="status">Archived {{ $job->archived_at }} UTC. This migration is read-only. Its status remains {{ $statusLabel }}.</p>
+        @endif
         @if ($credentialError)<p class="notice notice-action" role="alert">{{ $credentialError }}</p>@endif
         <p><strong>Connected source mailbox:</strong> {{ $job->google_authorized_email ?? 'Waiting for the recipient to choose and authorize a mailbox' }}</p>
         <div class="scope-summary" aria-label="Recipient note">
@@ -39,7 +45,9 @@
                 @include('copy-controls-summary', ['copyScope' => $scope])
             </div>
         @endif
-        @if ($job->status === 'pause_requested')
+        @if ($job->archived_at)
+            <p>Restore this migration to make its controls available again.</p>
+        @elseif ($job->status === 'pause_requested')
             <h3>Pausing migration</h3>
             <p>Waiting for the active transfer and temporary credentials to be cleaned up. Resume will be available when stopping finishes.</p>
         @elseif ($job->status === 'paused')
@@ -239,14 +247,14 @@
                 default => 'Pending',
             } }}</p>
         @endif
-        @if (in_array($job->status, ['test_requested', 'test_running'], true))
+        @if (! $job->archived_at && in_array($job->status, ['test_requested', 'test_running'], true))
             <form method="post" action="{{ route('operator.pause', ['id' => $job->id], false) }}">
                 @csrf
                 <p>Pause stops the transfer and keeps the migration’s saved scope. Resume requires a connection and fresh checks before copying continues.</p>
                 <button class="button button-secondary" type="submit">Pause migration</button>
             </form>
         @endif
-        @if (in_array($job->status, [...\App\Support\MigrationCancellation::QUEUED, ...\App\Support\MigrationCancellation::RUNNING, 'pause_requested'], true))
+        @if (! $job->archived_at && in_array($job->status, [...\App\Support\MigrationCancellation::QUEUED, ...\App\Support\MigrationCancellation::RUNNING, 'pause_requested'], true))
             <form class="danger-zone" method="post" action="{{ route('operator.cancel', ['id' => $job->id], false) }}">
                 @csrf
                 <p>Cancellation stops future work and disconnects the source mailbox. Messages already copied remain on the destination. Resuming after cancellation requires reconnecting the source mailbox.</p>
@@ -258,7 +266,7 @@
         @endif
         @if (in_array($job->status, ['test_failed', 'preflight_failed', 'cancelled'], true))
             <p>{{ (\App\Support\TestFailure::tryFrom($job->test_failure_reason ?? '') ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
-            @if ($active && $enabled)
+            @if (! $job->archived_at && $active && $enabled)
                 @if ($fresh && $job->status !== 'cancelled')
                     <p>The saved source connection can be reused. The recipient does not need to reconnect.</p>
                     <form method="post" action="{{ route('operator.retry', ['id' => $job->id], false) }}">

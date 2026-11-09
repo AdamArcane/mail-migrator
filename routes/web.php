@@ -24,16 +24,16 @@ Route::get('/oauth/custom/{provider}/callback', function (\Illuminate\Http\Reque
 
 Route::prefix('migration/{id}')->where(['id' => '[0-9a-f-]{36}'])->group(function (): void {
     Route::get('/', [ClientMigrationController::class, 'status'])->name('migration.status');
-    Route::post('/note', [ClientMigrationController::class, 'saveNote'])->name('migration.note.save');
+    Route::post('/note', [ClientMigrationController::class, 'saveNote'])->middleware(App\Http\RejectArchivedMigration::class)->name('migration.note.save');
     Route::get('/imap', [ImapSourceController::class, 'form'])->name('imap.form');
-    Route::post('/imap', [ImapSourceController::class, 'save'])->name('imap.save');
-    Route::post('/google', [GoogleConsentController::class, 'start'])->name('google.start');
+    Route::post('/imap', [ImapSourceController::class, 'save'])->middleware(App\Http\RejectArchivedMigration::class)->name('imap.save');
+    Route::post('/google', [GoogleConsentController::class, 'start'])->middleware(App\Http\RejectArchivedMigration::class)->name('google.start');
     Route::get('/oauth/continue', fn (\Illuminate\Http\Request $request, string $id) => \App\Http\CustomOAuthConsentController::continuation($request, $id))->name('custom-oauth.continue');
-    Route::post('/authorize', [ClientMigrationController::class, 'authorizeProvider'])->name('migration.provider.authorize');
+    Route::post('/authorize', [ClientMigrationController::class, 'authorizeProvider'])->middleware(App\Http\RejectArchivedMigration::class)->name('migration.provider.authorize');
     Route::get('/mock/{provider}', [ClientMigrationController::class, 'consent'])
         ->whereIn('provider', array_keys(ClientMigrationController::PROVIDERS))
         ->name('migration.consent');
-    Route::post('/mock/{provider}', [ClientMigrationController::class, 'authorizeMock'])
+    Route::post('/mock/{provider}', [ClientMigrationController::class, 'authorizeMock'])->middleware(App\Http\RejectArchivedMigration::class)
         ->whereIn('provider', array_keys(ClientMigrationController::PROVIDERS))
         ->name('migration.authorize');
 });
@@ -48,6 +48,7 @@ Route::post('/operator/logout', [App\Http\OperatorAuthController::class, 'logout
 Route::middleware(App\Http\OperatorSession::class)->group(function (): void {
 Route::get('/operator/overview', [OperatorController::class, 'overview'])->name('operator.overview');
 Route::get('/operator', [OperatorController::class, 'index'])->name('operator.index');
+Route::get('/operator/archived', [OperatorController::class, 'index'])->name('operator.archived');
 Route::get('/operator/settings/users', [App\Http\OperatorUsersController::class, 'index'])->name('admin.users');
 Route::get('/operator/settings/users/new', [App\Http\OperatorUsersController::class, 'create'])->name('admin.users.new');
 Route::get('/operator/settings/users/{id}/edit', [App\Http\OperatorUsersController::class, 'edit'])->whereNumber('id')->name('admin.users.edit');
@@ -80,15 +81,19 @@ Route::get('/operator/requests/{id}', [OperatorController::class, 'setup'])
     ->whereUuid('id')->name('operator.setup');
 Route::get('/operator/requests/{id}/links', [OperatorController::class, 'links'])
     ->whereUuid('id')->name('operator.links');
-Route::post('/operator/requests/{id}/preflight/approve', [OperatorController::class, 'approvePreflight'])->whereUuid('id')->name('operator.preflight.approve');
-Route::post('/operator/requests/{id}/preflight/reset', [OperatorController::class, 'resetPreflight'])->whereUuid('id')->name('operator.preflight.reset');
+Route::post('/operator/requests/{id}/archive', [OperatorController::class, 'archive'])->whereUuid('id')->name('operator.archive');
+Route::post('/operator/requests/{id}/restore', [OperatorController::class, 'restore'])->whereUuid('id')->name('operator.restore');
+Route::get('/operator/requests/{id}/delete', [OperatorController::class, 'confirmDelete'])->whereUuid('id')->name('operator.delete.confirm');
+Route::post('/operator/requests/{id}/delete', [OperatorController::class, 'delete'])->whereUuid('id')->name('operator.delete');
+Route::post('/operator/requests/{id}/preflight/approve', [OperatorController::class, 'approvePreflight'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.preflight.approve');
+Route::post('/operator/requests/{id}/preflight/reset', [OperatorController::class, 'resetPreflight'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.preflight.reset');
 Route::post('/operator/requests/{id}/start', [OperatorController::class, 'start'])
-    ->whereUuid('id')->name('operator.start');
-Route::post('/operator/requests/{id}/retry', [OperatorController::class, 'retryWithConnection'])->whereUuid('id')->name('operator.retry');
-Route::post('/operator/requests/{id}/cancel', [OperatorController::class, 'cancel'])->whereUuid('id')->name('operator.cancel');
-Route::post('/operator/requests/{id}/pause', [OperatorController::class, 'pause'])->whereUuid('id')->name('operator.pause');
-Route::post('/operator/requests/{id}/resume', [OperatorController::class, 'resume'])->whereUuid('id')->name('operator.resume');
+    ->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.start');
+Route::post('/operator/requests/{id}/retry', [OperatorController::class, 'retryWithConnection'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.retry');
+Route::post('/operator/requests/{id}/cancel', [OperatorController::class, 'cancel'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.cancel');
+Route::post('/operator/requests/{id}/pause', [OperatorController::class, 'pause'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.pause');
+Route::post('/operator/requests/{id}/resume', [OperatorController::class, 'resume'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.resume');
 Route::post('/operator/requests/{id}/reauthorize', [OperatorController::class, 'requestFreshAuthorization'])
-    ->whereUuid('id')->name('operator.reauthorize');
+    ->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.reauthorize');
 
 });

@@ -28,9 +28,11 @@ final class OperatorController
     public function index(Request $request): Response
     {
         $this->authorize($request);
+        $archivedView = $request->routeIs('operator.archived');
 
         $input = $request->validate(['q' => ['nullable', 'string', 'max:120'], 'status' => ['nullable', Rule::in(array_keys(\App\Support\MigrationPresentation::FILTERS))]]);
         $query = DB::table('migration_requests')->where('google_oauth', true);
+        $archivedView ? $query->whereNotNull('archived_at') : $query->whereNull('archived_at');
         $search = trim($input['q'] ?? '');
         if ($search !== '') {
             $query->where(fn (Builder $q) => $q->where('name', 'like', '%'.$search.'%')->orWhere('google_authorized_email', 'like', '%'.$search.'%'));
@@ -41,11 +43,12 @@ final class OperatorController
 
         return response()->view('operator', [
             'jobs' => $query->latest('created_at')->orderBy('id')->select([
-                    'id', 'name', 'status', 'start_policy', 'expires_at', 'google_token_expires_at', 'google_authorized_email', 'expected_source_email', 'google_refresh_token_expires_at', 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login',
+                    'id', 'name', 'status', 'start_policy', 'archived_at', 'expires_at', 'google_token_expires_at', 'google_authorized_email', 'expected_source_email', 'google_refresh_token_expires_at', 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login',
                     'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'test_failure_reason',
                 ])->selectRaw('operator_invitation_token IS NOT NULL AS has_operator_links')
                 ->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->selectRaw('imap_password IS NOT NULL AS imap_has_password')->paginate(20)->withQueryString(),
             'enabled' => \App\Support\SupportedSourceProviders::labels() !== [] && config('migrator.start_policy') === 'manual',
+            'archivedView' => $archivedView,
         ], headers: [
             'Content-Security-Policy' => self::POLICY,
             'Cache-Control' => 'no-store',
@@ -55,7 +58,7 @@ final class OperatorController
     public function overview(Request $request): Response
     {
         $this->authorize($request);
-        $base = DB::table('migration_requests')->where('google_oauth', true);
+        $base = DB::table('migration_requests')->where('google_oauth', true)->whereNull('archived_at');
         $counts = [];
         foreach (\App\Support\MigrationPresentation::FILTERS as $key => $label) {
             $counts[$key] = \App\Support\MigrationPresentation::filter(clone $base, $key)->count();
@@ -91,10 +94,11 @@ final class OperatorController
         $this->authorize($request);
         $job = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
             ->select([
-                'id', 'name', 'status', 'start_policy', 'expires_at', 'google_authorized_email', 'google_oauth',
+                'id', 'name', 'status', 'start_policy', 'archived_at', 'expires_at', 'google_authorized_email', 'google_oauth',
                 'google_token_expires_at', 'test_job_scope', 'test_failure_reason', 'expected_source_email',
                 'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'google_refresh_token_expires_at', 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login', 'cancel_requested_at', 'cancelled_at', 'recipient_note',
-            ])->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->selectRaw('imap_password IS NOT NULL AS imap_has_password')->first();
+            ])->selectRaw('operator_invitation_token IS NOT NULL AS has_operator_links')
+                ->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->selectRaw('imap_password IS NOT NULL AS imap_has_password')->first();
         abort_if($job === null, 404);
 
         $retryScope = \App\Support\MigrationRetry::scope($id);
@@ -105,7 +109,7 @@ final class OperatorController
         $folders = null;
         $sourceReviewToken = null;
         $credentialError = null;
-        if ($active && $fresh && $enabled && $sourceApproved && $job->status === 'awaiting_start') {
+        if ($job->archived_at === null && $active && $fresh && $enabled && $sourceApproved && $job->status === 'awaiting_start') {
             try {
                 $connection = app(SourceConnection::class)->fresh($id);
                 $eligible = $this->readyToStart($id, now());
@@ -138,8 +142,8 @@ final class OperatorController
             'sourceApproved' => $sourceApproved,
             'sourceReviewToken' => $sourceReviewToken,
             'credentialError' => $credentialError,
-            'copyLimits' => $active && $fresh ? \App\Support\WorkerLimits::forRequest($job) : null,
-            'preflightCurrent' => \App\Support\MigrationPreflight::current($preflightJob, $preflightJob->active_attempt_id),
+            'copyLimits' => $job->archived_at === null && $active && $fresh ? \App\Support\WorkerLimits::forRequest($job) : null,
+            'preflightCurrent' => $job->archived_at === null ? \App\Support\MigrationPreflight::current($preflightJob, $preflightJob->active_attempt_id) : null,
             'preflightRequired' => (bool) config('migrator.preflight_required', true),
             'preflight' => $preflight,
             'destinations' => TestJobScope::destinations(),
@@ -174,20 +178,64 @@ final class OperatorController
     {
         $this->authorize($request);
         $job = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
-            ->where('expires_at', '>', now())->whereNotNull('operator_invitation_token')
+            ->whereNull('archived_at')->where('expires_at', '>', now())->whereNotNull('operator_invitation_token')
             ->first(['name', 'operator_invitation_token', 'expected_source_email', 'google_authorized_email']);
         abort_if($job === null, 404);
         $token = Crypt::decryptString($job->operator_invitation_token);
         $origin = rtrim(config('app.url'), '/');
 
-        return response()->view('operator-invite', [
+        return response()->view($request->boolean('modal') ? 'operator-links-content' : 'operator-invite', [
             'name' => $job->name,
             'sourceEmail' => $job->google_authorized_email,
             'invite' => $origin.route('invite', ['token' => $token], false),
             'embed' => $origin.route('invite.embed', ['token' => $token], false),
         ], headers: [
             'Content-Security-Policy' => self::POLICY,
+            'Cache-Control' => 'no-store',
         ]);
+    }
+
+    public function archive(Request $request, string $id): RedirectResponse
+    {
+        $this->authorize($request);
+        abort_unless(\App\Support\MigrationRecord::archive($id), 409,
+            'Wait for the active transfer to stop before archiving this migration.');
+        $request->session()->flash('operator_notice', 'Migration archived. Its status and history were preserved.');
+        $request->session()->flash('operator_archive_undo_id', $id);
+        return new RedirectResponse(route('operator.index', absolute: false), 303);
+    }
+
+    public function restore(Request $request, string $id): RedirectResponse
+    {
+        $this->authorize($request);
+        abort_unless(\App\Support\MigrationRecord::restore($id), 409, 'This migration is no longer archived.');
+        $request->session()->flash('operator_notice', 'Migration restored. Its previous status is active again.');
+        $listRoute = $request->boolean('undo') ? 'operator.index' : 'operator.archived';
+        return new RedirectResponse(route($listRoute, absolute: false), 303);
+    }
+
+    public function confirmDelete(Request $request, string $id): Response
+    {
+        $this->authorize($request);
+        $job = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
+            ->first(['id', 'name', 'status', 'archived_at']);
+        abort_if($job === null, 404);
+        abort_unless(\App\Support\MigrationRecord::canArchiveOrDelete($job), 409,
+            'Wait for the active transfer to stop before deleting this migration.');
+        return response()->view($request->boolean('modal') ? 'operator-delete-content' : 'operator-delete',
+            ['job' => $job, 'inModal' => $request->boolean('modal')], headers: [
+            'Content-Security-Policy' => self::POLICY, 'Cache-Control' => 'no-store',
+        ]);
+    }
+
+    public function delete(Request $request, string $id): RedirectResponse
+    {
+        $this->authorize($request);
+        $input = $request->validate(['confirmation' => ['required', Rule::in(['DELETE'])]]);
+        abort_unless($input['confirmation'] === 'DELETE' && \App\Support\MigrationRecord::delete($id), 409,
+            'Wait for the active transfer to stop before deleting this migration.');
+        $request->session()->flash('operator_notice', 'Migration permanently deleted.');
+        return new RedirectResponse(route('operator.index', absolute: false), 303);
     }
 
     public function start(Request $request, string $id, GoogleImapFolders $imap): RedirectResponse
@@ -312,12 +360,13 @@ final class OperatorController
         $input = $request->validate(['preflight_id' => ['required', 'uuid']]);
         DB::transaction(function () use ($id, $input): void {
             $job = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
-                ->where('start_policy', 'manual')->where('status', 'preflight_ready')->where('expires_at', '>', now())->first();
+                ->where('start_policy', 'manual')->whereNull('archived_at')->where('status', 'preflight_ready')->where('expires_at', '>', now())->first();
             abort_unless(config('migrator.start_policy') === 'manual' && $job !== null
                 && $job->active_attempt_id === $input['preflight_id']
                 && \App\Support\MigrationPreflight::current($job, $input['preflight_id']) !== null,
                 409, 'The preflight is no longer current. Run preflight again before approving.');
             $updated = DB::table('migration_requests')->where('id', $id)->where('status', 'preflight_ready')
+                ->whereNull('archived_at')
                 ->where('google_connection_id', $job->google_connection_id)->where('active_attempt_id', $input['preflight_id'])
                 ->update(['status' => 'test_requested', 'approved_preflight_id' => $input['preflight_id'],
                     'queued_at' => now(), 'updated_at' => now()]);
@@ -330,6 +379,7 @@ final class OperatorController
     {
         $this->authorize($request);
         $updated = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
+            ->whereNull('archived_at')
             ->whereIn('status', ['preflight_ready', 'preflight_failed', 'preflight_requested'])
             ->where('expires_at', '>', now())->update([
                 'status' => 'awaiting_start', 'approved_preflight_id' => null,
@@ -371,7 +421,7 @@ final class OperatorController
         $this->authorize($request);
         abort_unless(config('migrator.start_policy') === 'manual', 409);
         $job = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
-            ->where('start_policy', 'manual')->whereIn('status', ['test_failed', 'preflight_failed'])
+            ->where('start_policy', 'manual')->whereNull('archived_at')->whereIn('status', ['test_failed', 'preflight_failed'])
             ->where('expires_at', '>', now())->first();
         abort_unless($job !== null, 409, 'This migration has changed. Reopen its details before retrying.');
         abort_unless(SourceConnection::usable($job), 409, 'Ask the recipient to reconnect '.SourceConnection::label($job).' before retrying.');
@@ -384,6 +434,7 @@ final class OperatorController
             return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
         }
         $updated = DB::table('migration_requests')->where('id', $id)->where('status', $job->status)
+            ->whereNull('archived_at')
             ->where('google_connection_id', $connection->google_connection_id)->where('google_token', $connection->google_token)->where('imap_password', $connection->imap_password)
             ->where('expires_at', '>', now())->update([
                 'status' => 'awaiting_start', 'approved_preflight_id' => null, 'queued_at' => null,
@@ -402,7 +453,7 @@ final class OperatorController
 
         $now = now();
         $updated = DB::table('migration_requests')->where('id', $id)
-            ->where('google_oauth', true)->where('start_policy', 'manual')
+            ->where('google_oauth', true)->where('start_policy', 'manual')->whereNull('archived_at')
             ->whereIn('status', ['test_failed', 'preflight_failed', 'cancelled'])->where('expires_at', '>', $now)
             ->update(SourceConnection::clear() + [
                 'google_connection_id' => null,
@@ -430,7 +481,7 @@ final class OperatorController
     private function readyToStart(string $id, Carbon $now): Builder
     {
         return SourceConnection::whereUsable(DB::table('migration_requests')->where('id', $id)
-            ->where('google_oauth', true)->where('start_policy', 'manual')
+            ->where('google_oauth', true)->where('start_policy', 'manual')->whereNull('archived_at')
             ->whereColumn('google_authorized_email', 'expected_source_email')
             ->where('status', 'awaiting_start')->where('expires_at', '>', $now));
     }

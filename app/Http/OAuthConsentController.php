@@ -146,7 +146,7 @@ abstract class OAuthConsentController
 
     protected function eligible(string $id): \Illuminate\Database\Query\Builder
     {
-        return DB::table('migration_requests')->where('id', $id)
+        return DB::table('migration_requests')->where('id', $id)->whereNull('archived_at')
             ->where('google_oauth', true)->where('start_policy', 'manual')
             ->whereIn('status', ['awaiting_authorization', 'awaiting_start', 'test_requested', 'preflight_requested', 'preflight_ready', 'preflight_failed', 'test_failed'])
             ->where('expires_at', '>', now());

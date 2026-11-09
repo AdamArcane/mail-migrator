@@ -1,33 +1,45 @@
 @extends('operator-layout')
-@section('title', 'Migrations')
+@section('title', $archivedView ? 'Archived migrations' : 'Migrations')
 @section('body-class', 'operator-ui')
 @section('content')
 <div class="page-heading">
     <div>
-        <h1>Migrations</h1>
-        <p>Create invitations, track authorization, and start migrations.</p>
+        <h1>{{ $archivedView ? 'Archived migrations' : 'Migrations' }}</h1>
+        <p>{{ $archivedView ? 'Review and restore archived migrations. Their status and history are preserved.' : 'Create invitations, track authorization, and start migrations.' }}</p>
     </div>
     <div class="form-actions">
-        @if ($enabled)
+        @if ($archivedView)
+            <a class="button button-secondary" href="{{ route('operator.index', absolute: false) }}">View current migrations</a>
+        @else
+            <a class="button button-secondary" href="{{ route('operator.archived', absolute: false) }}">View archived</a>
+        @endif
+        @if ($enabled && ! $archivedView)
             <a class="button" href="{{ route('operator.new', absolute: false) }}">Create invitation</a>
         @endif
     </div>
 </div>
 @if (session('operator_notice'))
-    <p class="notice notice-success" role="status">{{ session('operator_notice') }}</p>
+    <div class="notice notice-success notice-with-action">
+        <span role="status">{{ session('operator_notice') }}</span>
+        @if (! $archivedView && session('operator_archive_undo_id'))
+            <form method="post" action="{{ route('operator.restore', ['id' => session('operator_archive_undo_id')], false) }}">
+                @csrf
+                <button class="notice-action-link" type="submit" name="undo" value="1" aria-label="Undo migration archive">Undo</button>
+            </form>
+        @endif
+    </div>
 @endif
-<form class="list-filters operator-card" method="get" action="{{ route('operator.index', absolute: false) }}" role="search">
+<form class="list-filters operator-card" method="get" action="{{ route($archivedView ? 'operator.archived' : 'operator.index', absolute: false) }}" role="search">
     <div><label for="migration-search">Search migrations</label><input id="migration-search" name="q" type="search" maxlength="120" value="{{ request('q') }}" placeholder="Name or connected mailbox"></div>
     <div><label for="migration-filter">Status</label><select id="migration-filter" name="status"><option value="">All statuses</option>@foreach (\App\Support\MigrationPresentation::FILTERS as $value => $label)<option value="{{ $value }}" @selected(request('status') === $value)>{{ $label }}</option>@endforeach</select></div>
-    <button type="submit">Apply filters</button><a href="{{ route('operator.index', absolute: false) }}">Reset</a>
+    <button type="submit">Apply filters</button><a href="{{ route($archivedView ? 'operator.archived' : 'operator.index', absolute: false) }}">Reset</a>
 </form>
 <div id="operator-results">
 <section class="operator-card" aria-labelledby="requests-heading">
 <div class="card-heading">
-    <h2 id="requests-heading">Migration requests</h2>
+    <h2 id="requests-heading">{{ $archivedView ? 'Archived migration requests' : 'Migration requests' }}</h2>
     <span class="live-label">Updates automatically</span>
 </div>
-<div class="table-wrap">
 <table class="requests-table" role="table" aria-labelledby="requests-heading">
     <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Migration</th><th role="columnheader" scope="col">Status</th><th role="columnheader" scope="col">Results</th><th role="columnheader" scope="col">Actions</th></tr></thead>
     <tbody id="operator-requests" role="rowgroup">
@@ -43,7 +55,7 @@
                 @if ($job->google_authorized_email)<span class="field-hint">{{ $job->google_authorized_email }}</span>@endif
             </td>
             <td role="cell">
-                         @if ($enabled && $active && $job->status === 'awaiting_start' && $fresh)
+                @if (! $archivedView && $enabled && $active && $job->status === 'awaiting_start' && $fresh)
                     <a class="button" href="{{ route('operator.setup', ['id' => $job->id], false) }}">Set up migration</a>
                 @else
                     <span class="status-pill status-pill--{{ $tone }}">{{ $label }}</span>
@@ -66,40 +78,15 @@
                     <span class="no-results">—</span>
                 @endif
             </td>
-            <td role="cell"><div class="row-actions">
-                @if ($active && $job->has_operator_links)
-                    <a class="button button-secondary button-icon" href="{{ route('operator.links', ['id' => $job->id], false) }}" aria-label="View links" title="View links">@include('icons.link')</a>
-                @endif
-                @if ($active && $job->start_policy === 'manual' && in_array($job->status, ['test_requested', 'test_running'], true))
-                    <form method="post" action="{{ route('operator.pause', ['id' => $job->id], false) }}">
-                        @csrf
-                        <button class="button button-secondary" type="submit">Pause</button>
-                    </form>
-                @elseif ($enabled && $active && $job->start_policy === 'manual' && $job->status === 'paused')
-                    <form method="post" action="{{ route('operator.resume', ['id' => $job->id], false) }}">
-                        @csrf
-                        <button type="submit">Resume</button>
-                    </form>
-                @endif
-                @if ($enabled && $active && $job->status === 'awaiting_start' && $fresh)
-                    {{-- <a class="button" href="{{ route('operator.setup', ['id' => $job->id], false) }}">Set up migration</a> --}}
-                @else
-                    {{-- <a class="button button-secondary" href="{{ route('operator.setup', ['id' => $job->id], false) }}">View details</a> --}}
-                @endif
-                @if ($enabled && $active && ! $fresh && in_array($job->status, ['test_failed', 'cancelled'], true))
-                    <form method="post" action="{{ route('operator.reauthorize', ['id' => $job->id], false) }}">
-                        @csrf
-                        <button type="submit">Request fresh authorization</button>
-                    </form>
-                @endif
-            </div></td>
+            <td role="cell">
+                @include('migration-actions-menu', ['includeWorkflowActions' => true])
+            </td>
         </tr>
     @empty
-        <tr role="row"><td role="cell" colspan="4">No migrations found. Create an invitation or adjust your filters.</td></tr>
+        <tr role="row"><td role="cell" colspan="4">{{ $archivedView ? 'No archived migrations found.' : 'No migrations found. Create an invitation or adjust your filters.' }}</td></tr>
     @endforelse
     </tbody>
 </table>
-</div>
 </section>
 <nav class="pagination" aria-label="Migration pages">
     @if ($jobs->previousPageUrl())<a class="button button-secondary" href="{{ $jobs->previousPageUrl() }}">Previous</a>@endif
