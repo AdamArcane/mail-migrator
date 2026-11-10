@@ -2,6 +2,7 @@
 /.env.*
 !/.env.example
 /vendor/
+/third_party/milkdown/node_modules/
 /.phpunit.cache/
 /bootstrap/cache/*.php
 /database/*.sqlite*

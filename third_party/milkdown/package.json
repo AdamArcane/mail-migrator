@@ -1,0 +1,15 @@
+{
+  "name": "arcane-milkdown-assets",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@milkdown/crepe": "7.23.0",
+    "@milkdown/kit": "7.23.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.0"
+  }
+}

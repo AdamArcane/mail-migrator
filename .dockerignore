@@ -1,6 +1,7 @@
 .git
 .env*
 vendor
+third_party/milkdown/node_modules
 .phpunit.cache
 database/*.sqlite*
 storage/*

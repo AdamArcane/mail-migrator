@@ -374,9 +374,30 @@ body.workspace-ui { padding: 0; background: var(--canvas); color: var(--ink); fo
 .recipient-status-card { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 18px; }
 .recipient-status-card h2 { margin-top: 0; }
 .recipient-note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.source-instructions-editor .markdown-editor-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
-.source-instructions-editor .markdown-editor-toolbar button { min-height: 36px; }
+.markdown-field-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 16px 0 4px; }
+.source-instructions-editor [hidden] { display: none; }
 .source-instructions-editor textarea { min-height: 180px; }
+.source-instructions-editor .milkdown {
+    --crepe-color-background: var(--surface);
+    --crepe-color-on-background: var(--ink);
+    --crepe-color-surface: var(--canvas);
+    --crepe-color-on-surface: var(--ink);
+    --crepe-color-on-surface-variant: var(--muted);
+    --crepe-color-outline: var(--muted);
+    --crepe-color-primary: var(--brand);
+    --crepe-color-hover: var(--hover);
+    --crepe-color-selected: var(--selected);
+    --crepe-color-inline-code: var(--brand);
+    --crepe-color-inline-area: var(--line);
+    --crepe-font-default: system-ui, sans-serif;
+    --crepe-font-title: var(--crepe-font-default);
+    border: 1px solid var(--field-line);
+    border-radius: 8px;
+}
+.source-instructions-editor .milkdown .ProseMirror { min-height: 180px; padding: 16px 20px 16px 72px; }
+.source-instructions-editor .milkdown:focus-within { outline: 2px solid var(--brand); }
+.source-instructions-editor .milkdown :is(button, input):focus-visible { outline: 2px solid var(--brand); }
+.workspace-ui .source-instructions-editor .milkdown :is(button, .button) { background: transparent; color: inherit; }
 .markdown-preview, .provider-instructions { overflow-wrap: anywhere; }
 .markdown-preview { min-height: 100px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); margin-bottom: 18px; }
 .provider-instructions { padding: 16px 18px; margin: 18px 0; border: 1px solid var(--line); border-radius: 8px; background: light-dark(#f8fafc, #242a36); }

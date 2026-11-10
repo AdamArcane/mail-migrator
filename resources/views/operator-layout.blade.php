@@ -6,6 +6,7 @@
     <title>@yield('title') · Arcane Mail Migrator</title>
     <script src="/workspace-theme.js"></script>
     <link rel="stylesheet" href="/migration.css">
+    @stack('styles')
 </head>
 <body class="operator-ui workspace-ui">
 @include('icons.tabler-sprite')
