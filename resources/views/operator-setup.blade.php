@@ -95,6 +95,16 @@
         @elseif ($job->status === 'awaiting_start' && ! $enabled)
             <p>Manual start is unavailable.</p>
         @elseif ($showPreflight)
+            @if ($enabled && in_array($job->status, ['preflight_requested', 'preflight_running'], true))
+                <form class="preflight-setup-actions" method="post" action="{{ route('operator.preflight.auto-start', ['id' => $job->id], false) }}">
+                    @csrf
+                    <p>Auto-start is <strong>{{ $job->auto_start_after_preflight ? 'on' : 'off' }}</strong>.
+                        {{ $job->auto_start_after_preflight ? 'The migration will start if preflight passes.' : 'You can review the results before starting the migration.' }}</p>
+                    <button class="button button-secondary" type="submit" name="auto_start_after_preflight" value="{{ $job->auto_start_after_preflight ? '0' : '1' }}">
+                        {{ $job->auto_start_after_preflight ? 'Turn off auto-start' : 'Turn on auto-start' }}
+                    </button>
+                </form>
+            @endif
             @if ($job->status === 'preflight_ready' && $preflight)
                 <h3>Preflight results</h3>
                 <p><strong>Estimated new messages:</strong> {{ number_format($preflight->messages_total) }}</p>
@@ -183,6 +193,9 @@
                 @if ($folders === null)
                     <p role="alert">Could not check the original source folders. Refresh setup to try again.</p>
                 @else
+                    @if ($preflightRequired)
+                        <label><input type="checkbox" name="auto_start_after_preflight" value="1" @checked(old('auto_start_after_preflight'))> Start migration automatically after a successful preflight</label>
+                    @endif
                     <button type="submit">{{ $preflightRequired ? 'Run preflight to resume' : 'Resume migration' }}</button>
                 @endif
             </form>
@@ -344,6 +357,9 @@
                         @endif
                     </x-migration-panel-section>
                     <p class="field-hint">Review the connected source mailbox, destination, and selected folders before starting. Your approval applies to this connection; reconnecting requires a new review.</p>
+                    @if ($preflightRequired)
+                        <label><input type="checkbox" name="auto_start_after_preflight" value="1" @checked(old('auto_start_after_preflight'))> Start migration automatically after a successful preflight</label>
+                    @endif
                     <div class="form-actions"><button type="submit">{{ $preflightRequired ? 'Run preflight' : 'Start migration' }}</button></div>
                 </form>
             @endunless

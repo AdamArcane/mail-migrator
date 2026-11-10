@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 final class MigrationPreflightTest extends TestCase
 {
@@ -45,14 +46,14 @@ final class MigrationPreflightTest extends TestCase
         return DB::table('migration_requests')->where('id', $invite['id'])->first();
     }
 
-    private function queue(object $job, array $folderEditor = []): void
+    private function queue(object $job, array $options = []): void
     {
         $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Run preflight');
         $this->post('/operator/requests/'.$job->id.'/start', [
             'source_review_token' => SourceMailbox::reviewToken($job->id, $job),
             'destination' => 'new', 'host' => 'mx.example.com', 'login' => 'destination@example.com',
             'password' => 'password-fixture', 'folders' => ['INBOX'],
-        ] + $folderEditor, $this->signInOperator())->assertStatus(303);
+        ] + $options, $this->signInOperator())->assertStatus(303);
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'preflight_requested']);
     }
 
@@ -71,6 +72,50 @@ final class MigrationPreflightTest extends TestCase
         $this->artisan('migrator:imap-test', $this->args($job, 'progress', $attempt) + ['--total' => '12'])->assertExitCode(0);
         $this->artisan('migrator:imap-test', $this->args($job, 'preflight-succeeded', $attempt))->assertExitCode(0);
         return $attempt;
+    }
+
+    #[DataProvider('autoStartPreferences')]
+    public function test_successful_preflight_uses_the_latest_auto_start_preference(
+        bool $initialPreference,
+        ?bool $updatedPreference,
+        bool $shouldQueue,
+    ): void {
+        $job = $this->job();
+        $this->queue($job, ['auto_start_after_preflight' => (int) $initialPreference]);
+        $attempt = (string) Str::uuid();
+        $this->artisan('migrator:imap-test', $this->args($job, 'claim-preflight-google', $attempt))->assertExitCode(0);
+        $path = '/operator/requests/'.$job->id;
+        $this->get($path, $this->signInOperator())->assertOk()
+            ->assertSee($initialPreference ? 'Turn off auto-start' : 'Turn on auto-start');
+        if ($updatedPreference !== null) {
+            $this->post($path.'/preflight/auto-start', ['auto_start_after_preflight' => (int) $updatedPreference],
+                $this->signInOperator())->assertStatus(303);
+        }
+        $this->artisan('migrator:imap-test', $this->args($job, 'heartbeat', $attempt) + ['--phase' => 'preview'])->assertExitCode(0);
+        $this->artisan('migrator:imap-test', $this->args($job, 'progress', $attempt) + ['--total' => '12'])->assertExitCode(0);
+        $this->artisan('migrator:imap-test', $this->args($job, 'preflight-succeeded', $attempt))->assertExitCode(0);
+
+        $this->assertDatabaseHas('migration_requests', [
+            'id' => $job->id,
+            'status' => $shouldQueue ? 'test_requested' : 'preflight_ready',
+            'approved_preflight_id' => $shouldQueue ? $attempt : null,
+        ]);
+        $this->post($path.'/preflight/auto-start', ['auto_start_after_preflight' => (int) ! $shouldQueue],
+            $this->signInOperator())->assertStatus(303);
+        $this->assertDatabaseHas('migration_requests', [
+            'id' => $job->id,
+            'auto_start_after_preflight' => $shouldQueue,
+            'status' => $shouldQueue ? 'test_requested' : 'preflight_ready',
+        ]);
+    }
+
+    public static function autoStartPreferences(): array
+    {
+        return [
+            'enabled at setup' => [true, null, true],
+            'disabled during preflight' => [true, false, false],
+            'enabled during preflight' => [false, true, true],
+        ];
     }
 
     public function test_checks_never_queue_or_claim_a_copy_without_explicit_approval(): void

@@ -72,7 +72,7 @@ final class MigrationPreflight
         }
     }
 
-    /** Complete checks without granting copy approval or deleting the grant. */
+    /** Record successful checks and queue the copy if the operator opted in. */
     public static function finish(string $id, string $attempt, ?array $plan = null): bool
     {
         return DB::transaction(function () use ($id, $attempt, $plan): bool {
@@ -102,7 +102,13 @@ final class MigrationPreflight
                 'status' => 'succeeded', 'finished_at' => now(),
                 'valid_until' => now()->addSeconds(self::VALID_SECONDS)->min(\Illuminate\Support\Carbon::parse($job->expires_at)),
             ]);
+            if ($job->auto_start_after_preflight && $job->google_oauth && $job->start_policy === 'manual'
+                && config('migrator.start_policy') === 'manual' && self::current($job, $attempt) !== null) {
+                DB::table('migration_requests')->where('id', $id)->update([
+                    'status' => 'test_requested', 'approved_preflight_id' => $attempt, 'queued_at' => now(), 'updated_at' => now(),
+                ]);
+            }
             return true;
-        });
+        }, 3);
     }
 }

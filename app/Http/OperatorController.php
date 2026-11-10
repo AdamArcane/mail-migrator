@@ -101,7 +101,7 @@ final class OperatorController
         $job = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
             ->select([
                 'id', 'name', 'status', 'start_policy', 'archived_at', 'expires_at', 'google_authorized_email', 'google_oauth',
-                'google_token_expires_at', 'test_job_scope', 'test_failure_reason', 'expected_source_email',
+                'google_token_expires_at', 'test_job_scope', 'test_failure_reason', 'expected_source_email', 'auto_start_after_preflight',
                 'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'google_refresh_token_expires_at', ...$this->operatorSourceColumns(), 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login', 'cancel_requested_at', 'cancelled_at', 'recipient_note',
             ])->selectRaw('operator_invitation_token IS NOT NULL AS has_operator_links')
                 ->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->selectRaw('imap_password IS NOT NULL AS imap_has_password')->first();
@@ -424,7 +424,8 @@ final class OperatorController
         $save = $adding && ($input['save_destination'] ?? false);
         $draftId = $vmOverride || isset($connected[$input['destination']]) ? $draft->id : null;
         $preflight = isset($scope['folder_tree']) || (bool) config('migrator.preflight_required', true);
-        DB::transaction(function () use ($id, $connection, $scope, $encrypted, $save, $preflight, $oauth, $security, $draftId): void {
+        $autoStart = $preflight && $request->boolean('auto_start_after_preflight');
+        DB::transaction(function () use ($id, $connection, $scope, $encrypted, $save, $preflight, $autoStart, $oauth, $security, $draftId): void {
             $now = now();
             $eligible = $this->readyToStart($id, $now)
                 ->where('google_token', $connection->google_token)->where('imap_password', $connection->imap_password)->where('google_connection_id', $connection->google_connection_id)
@@ -438,6 +439,7 @@ final class OperatorController
                     'test_job_scope' => json_encode($scope, JSON_THROW_ON_ERROR),
                     'destination_password' => $encrypted,
                     'status' => $preflight ? 'preflight_requested' : 'test_requested',
+                    'auto_start_after_preflight' => $autoStart,
                     'approved_preflight_id' => null,
                     'queued_at' => $now,
                     'updated_at' => $now,
@@ -450,8 +452,32 @@ final class OperatorController
                 ]);
             }
         });
-        $request->session()->flash('operator_notice', $preflight ? 'Preflight queued. No messages will be copied until you review the results and approve the migration.' : ($retryScope !== null ? 'Migration queued to resume with the original destination and folders.' : 'Migration queued. The worker will pick it up shortly.'));
+        $notice = match (true) {
+            $autoStart => 'Preflight queued. The migration will start automatically if the checks pass.',
+            $preflight => 'Preflight queued. Review and approve the results to start the migration.',
+            $retryScope !== null => 'Migration queued to resume with the original destination and folders.',
+            default => 'Migration queued. The worker will pick it up shortly.',
+        };
+        $request->session()->flash('operator_notice', $notice);
 
+        return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
+    }
+
+    public function updatePreflightAutoStart(Request $request, string $id): RedirectResponse
+    {
+        $this->authorize($request);
+        abort_unless(config('migrator.start_policy') === 'manual', 409);
+        $input = $request->validate(['auto_start_after_preflight' => ['required', 'boolean']]);
+        $autoStart = (bool) $input['auto_start_after_preflight'];
+        $updated = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
+            ->where('start_policy', 'manual')->whereNull('archived_at')->where('expires_at', '>', now())
+            ->whereIn('status', ['preflight_requested', 'preflight_running'])
+            ->update(['auto_start_after_preflight' => $autoStart, 'updated_at' => now()]);
+        $request->session()->flash('operator_notice', match (true) {
+            $updated !== 1 => 'The auto-start setting could not be changed. Check the current migration status below.',
+            $autoStart => 'Auto-start is on. The migration will start if preflight passes.',
+            default => 'Auto-start is off. You can review and approve the migration after preflight.',
+        });
         return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
     }
 

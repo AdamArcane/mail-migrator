@@ -97,6 +97,7 @@ Route::post('/operator/requests/{id}/archive', [OperatorController::class, 'arch
 Route::post('/operator/requests/{id}/restore', [OperatorController::class, 'restore'])->whereUuid('id')->name('operator.restore');
 Route::get('/operator/requests/{id}/delete', [OperatorController::class, 'confirmDelete'])->whereUuid('id')->name('operator.delete.confirm');
 Route::post('/operator/requests/{id}/delete', [OperatorController::class, 'delete'])->whereUuid('id')->name('operator.delete');
+Route::post('/operator/requests/{id}/preflight/auto-start', [OperatorController::class, 'updatePreflightAutoStart'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.preflight.auto-start');
 Route::post('/operator/requests/{id}/preflight/approve', [OperatorController::class, 'approvePreflight'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.preflight.approve');
 Route::post('/operator/requests/{id}/preflight/reset', [OperatorController::class, 'resetPreflight'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.preflight.reset');
 Route::post('/operator/requests/{id}/start', [OperatorController::class, 'start'])

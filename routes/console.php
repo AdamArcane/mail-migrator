@@ -124,6 +124,16 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
         $this->error('A valid worker attempt UUID is required.');
         return 1;
     }
+    if ($action === 'preflight-succeeded') {
+        $plan = null;
+        if ($this->option('folder-plan')) {
+            $json = stream_get_contents(STDIN, \App\Support\FolderPlan::MAX_BYTES + 1);
+            if ($json === false || strlen($json) > \App\Support\FolderPlan::MAX_BYTES) return 1;
+            $plan = json_decode($json, true, 8);
+            if (! is_array($plan)) return 1;
+        }
+        return \App\Support\MigrationPreflight::finish($this->argument('id'), $workerAttempt, $plan) ? 0 : 1;
+    }
     $claimStatus = match ($action) {
         'claim-google' => 'awaiting_start',
         'claim-queued-google' => 'test_requested',
@@ -235,16 +245,6 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             $missing = $this->option('missing');
             return preg_match('/^[0-9]{1,9}$/D', $missing ?? '')
                 && MigrationVerification::finish($this->argument('id'), $attempt, (int) $missing) ? 0 : 1;
-        }
-        if ($action === 'preflight-succeeded') {
-            $plan = null;
-            if ($this->option('folder-plan')) {
-                $json = stream_get_contents(STDIN, \App\Support\FolderPlan::MAX_BYTES + 1);
-                if ($json === false || strlen($json) > \App\Support\FolderPlan::MAX_BYTES) return 1;
-                $plan = json_decode($json, true, 8);
-                if (! is_array($plan)) return 1;
-            }
-            return \App\Support\MigrationPreflight::finish($this->argument('id'), $attempt, $plan) ? 0 : 1;
         }
         if (in_array($action, ['check', 'heartbeat', 'metadata', 'renew-token', 'renew-destination'], true)) {
             if ($action === 'heartbeat') {
