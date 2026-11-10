@@ -1,26 +1,30 @@
-# Production migration preflight
+# Migration preflight and approval
 
-Deployed and validated on tailnet staging November 8, 2026. A real preflight
-passed login and dry-run checks for Arcane-IMAP-Test: 8 existing messages skipped,
-0 new messages estimated, 0 copied and 0 deleted. The subsequently approved
-bounded copy also passed: 0 copied / 8 skipped; verification copied 0, found no
-duplicates on either side, and reported matching counts. No new transfer was
-needed for this fixture. The request is complete and per-run credentials cleared. This milestone covers checks before each mailbox
-migration. Public hosting, external operator authentication, and Google OAuth
-public rollout remain separate work.
+Preflight checks both mailbox logins and runs a dry run for the selected folders.
+It estimates how many new messages will be copied and resolves destination folder
+paths. The copy runs as a separate worker attempt.
 
 ## Operator flow
 
-1. Review the connected source, destination and folders, then choose **Run
-   preflight**. Consent and preflight do not authorize a copy.
-2. The dispatcher checks both logins and runs the selected-folder dry run using
-   the existing isolated worker. Preflight is capped at 15 minutes, with the
-   existing 180-second renewable lease and shorter access-token bound where needed.
-3. Review the estimated new-message total, transfer cap, effective copy runtime
-   cap, token renewal availability, checked scope and validity deadline.
-4. Choose **Start migration** (or **Resume migration**) to approve that result.
-   The copy claim rechecks approval eligibility. Normal login, preview, copy and
-   duplicate-verification phases still run after approval.
+Review the connected source, destination and folders in setup, then choose an
+approval path.
+
+- **Manual approval (default).** Choose **Run preflight** or **Run preflight to
+  resume**. Review the estimated new-message total, resolved folders, transfer
+  and runtime limits, token renewal and validity deadline. Choose **Start
+  migration** or **Resume migration** to approve the copy.
+- **Auto-start.** Select **Start migration automatically after a successful
+  preflight** before running the checks. A successful, current result queues the
+  copy. While preflight is queued or running, you can use **Turn on auto-start**
+  or **Turn off auto-start**. If the copy has already queued, use **Pause
+  migration** or **Cancel migration** on the details page.
+
+Failed checks return the migration to the operator for review.
+
+Both approval paths use the same checks at copy claim. The worker then runs its
+normal login, preview, copy and verification phases. Preflight itself is capped
+at 15 minutes, with a 180-second renewable lease and a shorter access-token bound
+where applicable.
 
 Results remain valid for 30 minutes, bounded by invitation expiry. Authorization
 must still be usable at approval and claim. Source reconnect, scope changes,
@@ -44,39 +48,32 @@ version. The dispatcher clears retained one-time credentials after result expiry
 failure, recovery or invitation expiry. Reconnect and setup reset also clear them.
 Saved destination accounts retain their existing lifecycle.
 
-For VM-held destinations, the runner sends the privately staged password on the
-claim's standard input. The app derives an APP_KEY HMAC version and retains only
-that version on the preflight record. Copy claim requires the same version; a
-changed credential expires the check. Passwords and their versions are never CLI
-arguments or rendered in the UI. The app does not mount or read the VM's files.
+For host-managed destinations, the runner sends the privately staged password on
+the claim's standard input. The app derives an `APP_KEY` HMAC version and retains
+only that version on the preflight record. A changed credential expires the check.
+The runner reads the private files separately from the web application.
 
-Counts are estimates; mail can arrive after preview. Destination storage quota is
-not checked. Access-only Google connections remain supported with the existing
-short runtime cap; reconnect for offline consent is recommended for larger jobs.
+Counts are estimates because mail can arrive after preview. The default transfer
+cap is 50 MiB, set by `MIGRATOR_WORKER_MAX_BYTES`. Preflight checks folder paths.
+The copy checks write permissions, and destination quota can still limit delivery.
+Access-only Google connections have a shorter runtime cap. Reconnect for offline
+consent before a larger job.
 Detailed counts and failure guidance remain operator-only. Recipients see checks
 and operator review as distinct from copying, with automatic status updates.
 
-## Rollout and verification
+## Upgrading and testing
 
-`MIGRATOR_PREFLIGHT_REQUIRED` defaults to true for operator-created Google jobs.
-Setting it false is a rollback policy that restores the previous immediate-queue
-setup flow; it must not be used for production migration approval. Legacy unscoped
-CLI test invitations retain their existing bounded workflow. Existing regression
-tests explicitly exercise the old rollout policy; the preflight tests enable the
-new policy and test both the approval and worker claim gates.
+Keep `MIGRATOR_PREFLIGHT_REQUIRED` enabled for real migrations. It defaults to
+`true`. Folder-tree selections always require preflight. Legacy unscoped CLI
+test invitations use their existing bounded workflow.
 
-Deploy schema, app and host runner together. Pause dispatch and notification
-polling and let active work finish first. Apply migrations as www-data, recreate
-the app image, smoke test and resume polling. The new dispatcher requires
-`migrator:queued-mode`; it fails closed if that command is unavailable. Its new
-`worker/transfer-phases` helper must be installed with `run-test`, `run-phase.py`
-and `dispatch-test`. Do not deploy only the host scripts. Previously queued
-operator jobs without a current approved preflight return to setup for checks.
+Auto-start adds a database field that defaults to off for existing requests.
+Update the app, schema and worker together. Let active work finish and stop the
+runtime before applying the migration. Follow the instructions for your
+installation. [Native development and Docker distribution](native-development.md)
 
-Validation includes isolated Laravel lifecycle/authorization/renewal tests,
-Python supervisor tests, behavioral shell phase tests, shell syntax checks and a
-Docker test-image build. No real consent, mailbox copy or SMTP test is part of
-implementation validation. Before enabling real production jobs, arrange a
-preflight against disposable mailboxes and compare destination contents before
-and after; then explicitly approve the disposable copy and verify its rerun.
-Infrastructure owns snapshots and recovery; no app backup jobs are added.
+For a beta trial, use two disposable mailboxes and a folder of test messages.
+Run preflight with auto-start off and verify that the destination is unchanged
+while the result awaits approval. Approve the copy and check the destination
+contents and verification result. Use a separate invitation to test auto-start
+and confirm that a successful preflight queues the copy. [Worker validation](worker.md#first-test)

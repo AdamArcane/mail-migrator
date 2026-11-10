@@ -9,7 +9,7 @@ Supported connections are TLS on port 993 and STARTTLS on port 143, with valid
 server certificates required. Plaintext, certificate bypasses, private/shared/
 reserved addresses, IP-literal server fields and IPv6-only servers are not
 supported. This adapter uses password authentication; a service that requires
-provider OAuth needs its own adapter, such as the planned Microsoft 365 support.
+provider OAuth needs its own adapter, such as the [Microsoft 365 adapter](microsoft-source.md).
 
 ## Connection and review
 
@@ -64,9 +64,6 @@ worker tests pass. Coverage includes password whitespace/privacy, source claims,
 preflight/copy cleanup, stale forms, TLS-before-password, mixed DNS answers,
 private ranges, rate limiting and provider/endpoint immutability.
 
-Live staging validation used the existing VM test account through the actual
-recipient form and verified real TLS/993 and STARTTLS/143 logins, folder discovery, encrypted storage,
-operator review and no automatic queueing. The temporary invitation and encrypted
-credential were removed. A cross-mailbox live preflight/copy requires a second
-destination credential, which was not available for this validation. No messages
-were copied or changed by the connection checks.
+For a live beta trial, verify folder discovery over TLS or STARTTLS using a
+disposable source account. Use a separate disposable destination for preflight
+and copy validation. [Worker validation](worker.md#first-test)

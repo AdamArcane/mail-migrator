@@ -2,10 +2,9 @@
 
 ## Development environment
 
-This checkout on `ats-mm` is the active development environment. Make changes
-directly in `/home/deploy/arcane-mail-migrator` so the user can see and review
-them in their editor. Use this checkout rather than a separate copy or Git
-worktree unless the user explicitly asks otherwise.
+Make changes in the active development checkout so the user can review them in
+their editor. Use this checkout unless the user asks for a separate copy or Git
+worktree.
 
 Leave all changes uncommitted for the user to review and commit. Do not commit,
 push, or create a pull request unless the user explicitly requests it. Inspect
@@ -26,7 +25,7 @@ for a detached session, `php artisan migrator:dev status` to inspect it,
 `php artisan migrator:dev stop` to stop gracefully, and
 `php artisan migrator:dev restart --background` to restart. No systemd units,
 cron entries, sudo commands or Docker daemon are required by the native runtime.
-The old host services and timers are disabled; do not re-enable them.
+Keep any retired host services and timers disabled.
 
 Edit PHP, Blade, CSS and JavaScript directly and refresh. Opcode caching is
 explicitly disabled for the dev web server, and `queue:listen` reloads application
@@ -41,13 +40,13 @@ checks. Native Linux workers use unprivileged Bubblewrap and process supervision
 Docker distribution uses a separate network-disabled transfer container with no
 application database, keys, public ports or Docker socket. Preserve isolation.
 
-The active database remains `/var/lib/migrator/database.sqlite`, with the same
-`.env`, application key and credentials. Dependencies and Laravel runtime files
-live in `vendor/`, `storage/` and `bootstrap/cache/`. Private transfer files live
-under `storage/framework/worker` by default; Laravel creates this directory.
-Preserve existing `worker/mailboxes.local` and saved credentials in the user's
-config directory. The old Docker data volume is a retained cutover snapshot,
-not a live replica. Never replace active state with it or run duplicate runtimes.
+Preserve the active database at its configured `DB_DATABASE` path, along with
+its `.env`, application key and credentials. Dependencies and Laravel runtime
+files live in `vendor/`, `storage/` and `bootstrap/cache/`. Laravel creates
+`storage/framework/worker` for private transfer files by default. Preserve any
+existing `worker/mailboxes.local` and saved credentials in the user's config
+directory. Keep retained snapshots separate from active data and run only one
+runtime per installation.
 
 Use `php artisan` for native commands, `composer install` for dependency changes,
 and migrations for schema changes. Coordinate schema or worker updates with any
@@ -55,7 +54,5 @@ active transfers. Docker is optional distribution packaging: `compose.yaml`
 contains web, queue, scheduler and transfer services, with no required host
 service setup. See `docs/native-development.md` for setup and validation.
 
-Run runtime commands on `ats-mm`, not on the user's local SSHFS/SFTP mount.
-Their editor's Git view may need a manual refresh after remote changes.
-Older handoff sections describe superseded host services and Docker deployments;
-follow these instructions and the user's latest directions for current work.
+Run runtime commands on the machine that executes the application. Remote editor
+mounts are for source editing.

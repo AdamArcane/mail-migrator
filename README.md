@@ -1,11 +1,12 @@
 # Arcane Tech Mail Migrator
 
-A Laravel 13 app for Arcane Tech's operator-managed mailbox migration workflow.
-Native PHP execution is the default; Docker remains an optional packaging method.
-The recipient authorizes a Google or IMAP mailbox, then the operator reviews the
-connection, destination and folders before starting a copy. Reconnecting requires
-a new review. Workers retain attempt history and verify a duplicate-free rerun.
-The current development environment is accessible only through Tailscale.
+A self-hosted Laravel app for operator-managed email migration. Recipients connect
+their source mailbox, then an operator reviews the connection, destination and
+folders before approving a copy. The worker records each attempt and checks for
+duplicates during verification. Run it natively on Linux or use Docker Compose.
+
+**Public beta.** Start with disposable mailboxes and a small folder of test
+messages. Check the destination before using the app for a larger migration.
 
 ## Clone and run natively
 
@@ -16,8 +17,8 @@ date before setup; the script does not perform a full system upgrade. Other Linu
 distributions can use `--skip-system` after installing the dependencies below.
 
 ```sh
-git clone https://github.com/AdamArcane/arcane-mail-migrator.git
-cd arcane-mail-migrator
+git clone https://github.com/AdamArcane/mail-migrator.git
+cd mail-migrator
 bash setup.sh
 ```
 
@@ -31,9 +32,9 @@ scheduler in the background. No Docker, npm, SQL server or host service setup is
 required for this native workflow.
 
 Check [http://localhost:8080/up](http://localhost:8080/up) for application health.
-The listener is loopback-only; on a remote server use SSH forwarding or the
-existing Tailscale setup. `/` is not a landing page. Operator access and real
-mailbox connections require your own settings, described below.
+The listener binds to loopback. Use SSH forwarding for remote development or
+configure an HTTPS reverse proxy for access from other machines. Sign in at
+`/operator/login` after creating the first administrator.
 
 ### Existing installations and reruns
 
@@ -68,7 +69,8 @@ and installs locked Composer packages when the app is stopped.
 ## Required dependencies
 
 The setup script installs the system packages and runs `composer install`.
-**Composer manages PHP packages; there is no npm dependency or JavaScript build.**
+The Markdown editor assets are bundled. Node.js and npm are only needed to
+[rebuild those assets](third_party/milkdown/README.md).
 
 | Dependency | Purpose |
 | --- | --- |
@@ -115,11 +117,25 @@ absolute path. Keep `.env`, the matching application key and database together
 when moving or recovering an installation. They are excluded from Git. Setup
 never changes an existing installation's database path.
 
-Use `php artisan migrator:invite` to create a test invitation. Invitation URLs
-grant access for seven days; share them only with their intended recipient and
-keep them out of logs/tickets. Real transfers require consent, configured
-endpoints and explicit operator approval. Use
-`php artisan migrator:revoke <request-id>` to revoke an invitation.
+## Try a migration
+
+1. In the operator console, choose **New migration**, then **Request access from
+   the recipient**. Share the direct link only with its intended recipient.
+   Invitation URLs grant access for seven days. Keep them out of logs and issues.
+2. Connect the source mailbox from the invitation. Back in the operator console,
+   review the connected mailbox and select the destination and folders.
+3. Choose **Run preflight**. By default, the copy waits for you to review the
+   results and choose **Start migration**. To approve the copy in advance, select
+   **Start migration automatically after a successful preflight** before you
+   submit setup. The worker checks that the preflight result is current before
+   it starts copying.
+4. Review the transfer and verification results. Compare the destination with
+   the selected source folders before trying a larger migration.
+
+Reconnecting the source requires a new review. Use
+`php artisan migrator:revoke <request-id>` to revoke an invitation. See the
+[preflight guide](docs/production-preflight.md) for result validity, transfer
+limits and how to change auto-start while checks are running.
 
 ## Live source editing
 

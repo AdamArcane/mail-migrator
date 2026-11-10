@@ -1,14 +1,10 @@
 # Migration product roadmap
 
-Recorded November 8, 2026. This is a gap list, not a promise that all features
-belong in the initial production release.
-
-## Implemented (deployment status noted below)
+## Implemented
 
 - Generic IMAP source: recipient-provided server, secure connection settings,
   username and encrypted password; operator review, preflight and isolated copy
-  integration. See generic-imap-source.md. A cross-mailbox live pilot remains
-  pending a separate destination credential.
+  integration. [Generic IMAP sources](generic-imap-source.md)
 
 - Local operator sign-in and administrator/operator roles are implemented; first-account
   provisioning is required. See operator-authentication.md.
@@ -19,12 +15,10 @@ belong in the initial production release.
 
 ## Remaining capabilities
 
-- Provider-specific OAuth destination connections for Microsoft 365 and Google.
 - Scheduled pre-stage, delta and final cutover passes.
 - CSV imports, mailbox mapping, batches, scheduling and controlled parallel workers.
 - Downloadable completion reports, per-folder reconciliation and item failures.
-- Date filters, exclusions, folder mapping and explicit Gmail label handling.
-- Pause/resume that retains a connection, separate from cancel/disconnect.
+- Additional message exclusions.
 - Contacts, calendars, tasks, rules, shared mailboxes and permissions if the product
   expands beyond email-folder migration.
 
@@ -40,6 +34,9 @@ belong in the initial production release.
 
 - Recipient-selected Google source, verified identity and explicit operator review.
 - Encrypted credentials, renewal, bounded isolated workers and attempt fencing.
-- Preflight before separate approval, progress and duplicate-verification passes.
+- Preflight with manual approval or opt-in auto-start, progress and duplicate
+  verification.
 - Queued/running cancellation and recovery to the original attempted scope.
+- Pause and resume, date filters, folder mapping and Gmail label handling.
+- OAuth destination connections for configured Google and Microsoft 365 providers.
 - Same-tab recipient flow and reuse of valid saved connections for ordinary retries.

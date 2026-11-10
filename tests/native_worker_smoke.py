@@ -131,9 +131,9 @@ def main():
         # Verify the worker cannot see app secrets or reach host network routes.
         command = runtime.native_command(name, run, destination, hosts, [])
         index = command.index('/bin/sh')
-        probe = '''import os,pathlib,socket
+        probe = '''import os,pathlib,sys
 assert os.getuid() != 0
-assert not pathlib.Path('/home/deploy/arcane-mail-migrator/.env').exists()
+assert not pathlib.Path(sys.argv[1]).exists()
 assert not pathlib.Path('/var/lib/migrator/database.sqlite').exists()
 assert len(pathlib.Path('/proc/net/route').read_text().splitlines()) == 1
 assert pathlib.Path('/source-credentials/password').read_text().strip() == 'fixture-only-password'
@@ -145,7 +145,7 @@ else:
  raise AssertionError('System filesystem was writable')
 print('Native sandbox: unprivileged, filesystem isolation and network isolation passed.')
 '''
-        response = subprocess.run(command[:index] + ['/usr/bin/python3', '-c', probe],
+        response = subprocess.run(command[:index] + ['/usr/bin/python3', '-c', probe, str(ROOT / '.env')],
                                   capture_output=True, text=True, timeout=15)
         assert response.returncode == 0, response.stderr
         print(response.stdout.strip())

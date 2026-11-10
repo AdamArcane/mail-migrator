@@ -25,12 +25,14 @@ original backend and its isolation requirements.
 - Google IMAP uses SASL XOAUTH2 with the full Gmail mail scope. Confirm applicable Google verification and security assessment requirements before enabling external users. [Google IMAP OAuth documentation](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol)
 - Microsoft delegated IMAP uses `https://outlook.office.com/IMAP.AccessAsUser.All`. Validate supported account types, tenant consent, mailbox IMAP settings and refresh behavior using dedicated test accounts. [Microsoft IMAP OAuth documentation](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth)
 
-## Manual staging operator workflow
+## Legacy manual test workflow
 
-The staging runner supports one explicit test request at a time. Install `socat` on the VM, then build the pinned worker image and create the private temporary directory as the operator. Substitute the operator account if it differs from `deploy`.
+The legacy runner supports one explicit test request at a time. Install `socat`
+on the host, then build the pinned worker image and create the private temporary
+directory for the account that runs the worker.
 
 ```sh
-sudo install -d -m 700 -o deploy -g deploy /run/arcane-imap-secrets
+sudo install -d -m 700 -o "$(id -un)" -g "$(id -gn)" /run/arcane-imap-secrets
 sudo docker build -t arcane-imap-worker:2.326 worker
 ```
 
@@ -55,14 +57,13 @@ Migration details retain attempt history, scope, timestamps, sanitized failure
 guidance, and copy counts across reauthorization and retries.
 
 Renewable Google jobs have a six-hour hard deadline by default, configured with
-`MIGRATOR_WORKER_MAX_RUN_SECONDS` (300..21600). The staging transfer cap remains
-50 MiB (`MIGRATOR_WORKER_MAX_BYTES`); this milestone does not enable unrestricted
-mailbox copies. Limits are saved with each attempt. Access-only legacy jobs remain
-limited to 15 minutes, shortened further when their access token expires sooner.
+`MIGRATOR_WORKER_MAX_RUN_SECONDS` (300..21600). The transfer cap defaults to
+50 MiB (`MIGRATOR_WORKER_MAX_BYTES`). Limits are saved with each attempt.
+Access-only jobs are limited to 15 minutes or the remaining token lifetime.
 Login checks have a 180-second limit. The worker renews a 180-second lease every
 30 seconds and records its current phase. Heartbeats cannot revive an expired
-lease or extend the hard deadline. The dispatcher and systemd add a seven-hour
-outer guard. On each timer tick,
+lease or extend the hard deadline. The dispatcher also enforces a wall-clock limit.
+When selecting the next eligible job,
 `migrator:next-test` marks expired attempts interrupted. Operators may also run
 `php artisan migrator:recover-tests`. Recovery never queues a retry: request
 fresh authorization and review the scope before manually starting again.
@@ -81,9 +82,9 @@ copy. Pre-existing running requests have no attempt record: confirm no worker
 is active and close them before deploying. For tracked attempts, use automatic
 deadline recovery rather than an unfenced manual result update.
 
-## Browser Google consent for staging
+## Browser Google consent
 
-Create a Google OAuth **Web application** client with the exact staging callback `/oauth/google/callback`. Configure `MIGRATOR_GOOGLE_CLIENT_ID` and `MIGRATOR_GOOGLE_CLIENT_SECRET` in the private environment, then recreate the app container. There is no app-side source mailbox allowlist or required default account. If the Google project is in Testing or Internal mode, its audience rules still govern who can grant consent; configure those separately in Google Cloud. The legacy `worker/configure-google-web` helper can still load downloaded client settings, but any test-email settings it writes no longer restrict invitation account selection.
+Create a Google OAuth **Web application** client with the exact callback `/oauth/google/callback` at your application's origin. Configure `MIGRATOR_GOOGLE_CLIENT_ID` and `MIGRATOR_GOOGLE_CLIENT_SECRET` in the private environment, then recreate the app container. If the Google project is in Testing or Internal mode, configure the audience in Google Cloud. The legacy `worker/configure-google-web` helper can still load downloaded client settings. The recipient chooses which mailbox to authorize.
 
 Issue an invitation with `sudo docker compose exec -u www-data app php artisan migrator:invite --google`, or use **Create invitation** in the operator UI. Supply a name only. The recipient chooses a supported provider (currently Google), selects an account in Google's chooser, and grants mail access. The app obtains the verified mailbox address from Google's user-info response using the access token. It does not trust a browser-posted email address. Authorization returns to **Waiting for operator approval**; it never queues a copy. Laravel stores access and refresh tokens encrypted. New authorization requests use
 `access_type=offline` and `prompt=select_account consent`; existing access-only
@@ -107,7 +108,12 @@ so the operator can review and retry without recipient reauthorization.
 
 Create a named invitation and share its direct URL or optional SuiteDash embed. The recipient chooses the provider and mailbox. Google and generic IMAP are enabled providers; unsupported providers are not offered and are rejected by the authorization dispatcher. Provider names and authorization handlers are registered together in `SupportedSourceProviders`.
 
-After consent, open **Set up migration** and review the actual connected source. Choose the destination and folders, then click **Start migration**. A connection-review token binds the submitted form to that specific consent connection, so an old setup page cannot approve a reconnected account. Automatic token renewal preserves the review token. The worker separately verifies that the connection snapshot and approved scope still agree before consuming credentials. The legacy `expected_source_email` database column now stores the verified connection snapshot for this guard; it is not a preselected account constraint.
+After consent, open **Set up migration** and review the connected source. Choose
+the destination and folders, then run preflight with manual approval or opt in to
+auto-start. A connection-review token binds the form to the source connection.
+Automatic token renewal preserves the review token. Before consuming credentials,
+the worker checks that the connection snapshot and approved scope still agree.
+The legacy `expected_source_email` column stores that snapshot. [Migration preflight and approval](production-preflight.md)
 
 Every Google authorization uses `prompt=select_account consent` with no `login_hint`. Existing invitations, including those with an old preselected address, allow the recipient to choose a different account. `MIGRATOR_TEST_GOOGLE_SOURCES` and `MIGRATOR_GOOGLE_TEST_EMAIL` no longer restrict consent. They remain readable only for historical data-migration compatibility. The deprecated CLI `--source` option is rejected with instructions to let the recipient choose during authorization.
 
@@ -133,8 +139,6 @@ before this feature. Progress writes require the current, live attempt and the
 correct phase, cannot decrease a count or change a saved estimate, and never
 extend the worker lease. Retrying starts a fresh progress record.
 
-The deployed staging transfer cap was raised explicitly to 1 GiB after a run
-reached the initial 50 MiB cap. The example and fallback remain conservative.
 Exit 118 is recorded as `transfer_limit` and shown on all progress pages.
 
 Recipient invitation and embedded pages show a simple automatically updating

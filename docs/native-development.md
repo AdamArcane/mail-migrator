@@ -34,14 +34,13 @@ php artisan migrator:dev restart --background
 Stop is a graceful request; use `status` to see when it has finished. Restart
 waits for the previous runtime and active migration before starting again.
 A second start is rejected. Use `--host=127.0.0.1 --port=8080` to select the
-listener; the default is loopback port 8080. The existing Tailscale Serve setup
-continues to provide this host's HTTPS URL and verified operator identity.
+listener. The default is loopback port 8080. For remote access, see the
+[deployment guide](deployment.md).
 
-No systemd units, cron entries, sudo rights or Docker daemon are needed by the
-native runtime. The previous host services and timers are disabled. Do not enable
-them alongside the launcher. Native development starts manually after a reboot;
-a deployment may optionally add its preferred process supervisor. Docker's
-restart policies provide supervision for the packaged distribution.
+The native runtime runs without systemd units, cron entries, sudo rights or a
+Docker daemon. Keep legacy services and timers disabled when using the launcher.
+Start the native runtime manually after a reboot or configure a process
+supervisor. Docker's restart policies supervise the packaged distribution.
 
 ## Laravel scheduling and execution
 
@@ -135,11 +134,10 @@ isolation is never silently disabled.
 
 ## Data and configuration
 
-On `ats-mm`, `.env`, the application key, OAuth and SMTP configuration, saved
-credentials, and `/var/lib/migrator/database.sqlite` are preserved. No schema
-change is needed for the move from host services to the Laravel launcher.
-The earlier stopped Docker app/volume remains an old cutover snapshot, not a live
-replica. Do not run it alongside native execution or restore it over newer data.
+Preserve `.env`, the application key, provider and SMTP settings, saved
+credentials and the active SQLite database when switching runtimes. Keep any
+retained snapshots separate from active data and run only one runtime per
+installation.
 
 Private per-attempt files now live under `storage/framework/worker` by default,
 created automatically with owner-only permissions. `ARCANE_WORKER_ROOT` can select
@@ -192,8 +190,8 @@ To stop the packaged app, stop `scheduler` first, allow current transfers to
 finish, then use `docker compose stop`. Do not use volume-removal flags on a real
 installation. Native-to-Docker migration requires an explicit consistent copy
 of the active database, matching key and any needed sessions/configuration while
-all writers are stopped. Starting Docker on this current native host is not a
-source preview workflow and would conflict with the active web listener.
+all writers are stopped. Stop any native listener using the same port before
+starting Compose.
 
 ## Validation
 

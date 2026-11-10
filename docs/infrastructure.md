@@ -11,10 +11,10 @@ state helps avoid uncertain or overlapping runs after a failure.
 
 If the infrastructure preserves application state, preserve these together:
 
-- The active SQLite database at the configured `DB_DATABASE` path (currently
-  `/var/lib/migrator/database.sqlite` for native execution; the `migrator-data`
-  volume for a Docker installation), captured consistently by stopping writes or using SQLite's
-  backup API.
+- The active SQLite database at the configured `DB_DATABASE` path. Fresh native
+  installations use `database/database.sqlite`. Compose stores the database in
+  the `migrator-data` volume. Stop writes or use SQLite's backup API for a
+  consistent snapshot.
 - The matching `APP_KEY` and private deployment environment. Replacing the key
   makes saved credentials and invitation tokens unreadable.
 - Persistent worker credentials in `~/.config/arcane-imap-worker` and the private
@@ -26,6 +26,5 @@ worker is active, reviews queued/running attempts and their approved scopes,
 and obtains fresh Google authorization where needed. Restoring the database does
 not restore an interrupted IMAP session or renew an expired OAuth token.
 
-The retired app-managed backup archives and recovery keys were left intact. They
-are no longer maintained or inspected by application code; any retention or
-removal is an infrastructure decision.
+For legacy app-managed backup archives and recovery keys, follow the hosting
+platform's retention policy.
