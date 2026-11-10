@@ -15,7 +15,7 @@ final class MigrationPreflight
             return true;
         }
         return (bool) config('migrator.preflight_required', true)
-            && $job->google_oauth && ($job->operator_invitation_token !== null || SourceConnection::isImap($job));
+            && $job->google_oauth && ($job->operator_invitation_token !== null || ($job->operator_source ?? false) || SourceConnection::isImap($job));
     }
 
     public static function binding(object $job): string
@@ -25,8 +25,20 @@ final class MigrationPreflight
             || ! SourceConnection::matchesScope($job, $scope)) {
             throw new \RuntimeException('Preflight scope or connection is no longer eligible.');
         }
-        $saved = DB::table('saved_destinations')
-            ->where('host', $scope['destination_host'])->where('login', $scope['destination'])->value('encrypted_password');
+        $provider = $scope['destination_provider'] ?? 'imap';
+        $savedMailbox = DB::table('saved_destinations')->where('host', $scope['destination_host'])->where('login', $scope['destination']);
+        if (MailboxConnection::available()) {
+            $savedMailbox->where('provider', 'imap')->where('security', $scope['destination_security'] ?? 'tls');
+        }
+        $saved = $provider === 'imap' ? $savedMailbox->value('encrypted_password') : null;
+        $destination = [];
+        if ($provider !== 'imap') {
+            $mailbox = MailboxConnection::find($job->destination_mailbox_id);
+            if (! MailboxConnection::oauthUsable($mailbox) || ! MailboxConnection::matchesDestination($mailbox, $scope)) {
+                throw new \RuntimeException('Destination authorization needs to be renewed.');
+            }
+            $destination = [$mailbox->id, GoogleCredentials::canRefresh($mailbox)];
+        }
         // Do not bind a rotating access token or its decreasing lifetime.
         // VM credential files are versioned separately by the runner at claim.
         WorkerLimits::forRequest($job);
@@ -36,7 +48,7 @@ final class MigrationPreflight
             (int) config('migrator.worker_max_run_seconds', 21600),
             (int) config('migrator.worker_max_bytes', 52428800),
             SourceConnection::canRefresh($job),
-        ], SourceConnection::isImap($job) ? [$job->imap_password] : []), JSON_THROW_ON_ERROR), (string) config('app.key'));
+        ], SourceConnection::isImap($job) ? [$job->imap_password] : [], $destination), JSON_THROW_ON_ERROR), (string) config('app.key'));
     }
 
     public static function current(object $job, ?string $id = null): ?object

@@ -39,7 +39,7 @@ final class GoogleConsentController extends OAuthConsentController
         ], encoding_type: PHP_QUERY_RFC3986), 303);
     }
 
-    protected function verifiedToken(string $code, string $verifier): ?array
+    protected function verifiedToken(string $code, string $verifier, bool $operator = false): ?array
     {
         $settings = OAuthSettings::get('google');
         $tokenResponse = Http::asForm()->timeout(12)->withoutRedirecting()->post('https://oauth2.googleapis.com/token', [

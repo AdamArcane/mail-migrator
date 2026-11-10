@@ -6,10 +6,14 @@ use Illuminate\Support\Facades\DB;
 Artisan::command('migrator:queued-mode {id}', function (): int {
     $status = DB::table('migration_requests')->where('id', $this->argument('id'))
         ->where('google_oauth', true)->where('start_policy', 'manual')->whereNull('archived_at')->where('expires_at', '>', now())->value('status');
-    if (! in_array($status, ['test_requested', 'preflight_requested'], true)) {
+    if (! in_array($status, ['test_requested', 'preflight_requested', 'verify_requested'], true)) {
         return 1;
     }
-    $this->line($status === 'preflight_requested' ? 'preflight' : 'copy');
+    $this->line(match ($status) {
+        'preflight_requested' => 'preflight',
+        'verify_requested' => 'verify',
+        default => 'copy',
+    });
     return 0;
 });
 

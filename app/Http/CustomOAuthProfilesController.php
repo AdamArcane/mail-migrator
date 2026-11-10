@@ -57,7 +57,7 @@ final class CustomOAuthProfilesController
         unset($data['oauth_client_secret']);
         if ($id !== null && isset($data['client_secret']) && DB::table('migration_requests')
             ->where('source_provider', CustomOAuthSource::PREFIX.$id)
-            ->whereIn('status', ['test_requested', 'test_running', 'preflight_requested', 'preflight_running', 'cancel_requested'])->exists()) {
+            ->whereIn('status', ['test_requested', 'test_running', 'preflight_requested', 'preflight_running', 'verify_requested', 'verify_running', 'cancel_requested'])->exists()) {
             throw ValidationException::withMessages(['oauth_client_secret' => 'Wait for this provider’s queued or running migrations to finish before changing its secret.']);
         }
         if ($id === null) {

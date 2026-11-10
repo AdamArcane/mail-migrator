@@ -1,7 +1,9 @@
 @php
-    $progress = in_array($job->status, ['test_running', 'test_succeeded', 'test_failed', 'pause_requested', 'paused', 'cancel_requested', 'cancelled'], true) ? $progress : null;
-    $running = in_array($job->status, ['test_requested', 'test_running', 'pause_requested', 'cancel_requested'], true);
+    $progress = in_array($job->status, ['test_running', 'verify_running', 'test_succeeded', 'test_failed', 'pause_requested', 'paused', 'cancel_requested', 'cancelled'], true) ? $progress : null;
+    $running = in_array($job->status, ['test_requested', 'test_running', 'verify_requested', 'verify_running', 'pause_requested', 'cancel_requested'], true);
     $done = $job->status === 'test_succeeded';
+    $verifying = in_array($job->status, ['verify_requested', 'verify_running'], true);
+    $verification = $verifying || ($progress->kind ?? null) === 'verify';
     $phase = $progress->phase ?? null;
     $total = $progress->messages_total ?? null;
     $copied = $progress->copied ?? $progress->messages_copied_progress ?? 0;
@@ -26,6 +28,29 @@
 <section id="migration-progress" class="migration-progress" data-poll="{{ $poll ? 'true' : 'false' }}" aria-label="Migration progress" aria-live="polite">
     @if (! $compact && empty($job->archived_at) && in_array($job->status, ['preflight_requested', 'preflight_running', 'preflight_ready', 'preflight_failed'], true))
         @include('migration-preflight-progress')
+    @elseif ($verification)
+        @if ($verifying)
+            <p><strong>{{ $job->status === 'verify_requested' ? 'Verification queued' : 'Checking for missing messages' }}</strong></p>
+            @unless ($compact)
+                <p>This check uses the original scope and makes no changes to either mailbox.</p>
+                @php
+                    $verifyFolders = \App\Support\TestJobScope::decode($progress->scope ?? null)['folders'] ?? [];
+                    $verifyFolder = $verifyFolders[$progress->current_folder_slot ?? -1] ?? null;
+                @endphp
+                @if ($verifyFolder !== null)
+                    <p>Checking {{ \App\Support\SourceFolders::displayName($verifyFolder) }} · Folder {{ $progress->current_folder_index }} of {{ count($verifyFolders) }}</p>
+                @endif
+            @endunless
+            <progress aria-label="Verification progress"></progress>
+        @elseif (! $compact && $total !== null)
+            @if ($total === 0)
+                <p><strong>Verification complete.</strong> No messages remain to copy in the original scope.</p>
+            @else
+                <p><strong>{{ number_format($total) }} {{ $total === 1 ? 'message is' : 'messages are' }} still missing from the destination.</strong></p>
+            @endif
+        @elseif (! $compact && isset($progress->failure_reason))
+            <p role="alert">{{ (\App\Support\TestFailure::tryFrom($progress->failure_reason) ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
+        @endif
     @elseif ($showTransferTracker ?? false)
         @include('migration-transfer-progress')
     @elseif ($running || $progress)

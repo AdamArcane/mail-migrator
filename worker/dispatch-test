@@ -29,10 +29,10 @@ exec 8>&-
 [[ -n "$id" ]] || exit 0
 [[ "$id" =~ ^[0-9a-f-]{36}$ ]]
 mode=$(bash bin/console migrator:queued-mode "$id")
-[[ "$mode" == copy || "$mode" == preflight ]]
-if [[ "$mode" == preflight ]]; then
-    claim_action=claim-preflight-google
-else
-    claim_action=claim-queued-google
-fi
+case "$mode" in
+    preflight) claim_action=claim-preflight-google ;;
+    copy) claim_action=claim-queued-google ;;
+    verify) claim_action=claim-verify ;;
+    *) exit 1 ;;
+esac
 ARCANE_CLAIM_ACTION="$claim_action" timeout --kill-after=30 25200 bash worker/run-test "$id" </dev/null

@@ -144,6 +144,13 @@ def validate_run(name, run, destination, hosts):
         raise ValueError('Invalid destination credential path.')
     if destination.stat().st_uid != os.getuid() or destination.stat().st_mode & 0o777 != 0o600:
         raise ValueError('Unsafe destination credential file.')
+    if destination.name == 'access-token':
+        credential_dir = run / 'destination-credentials'
+        if destination.parent != credential_dir or credential_dir.is_symlink() or not credential_dir.is_dir():
+            raise ValueError('Invalid destination token directory.')
+        credentials = credential_dir.stat()
+        if credentials.st_uid != os.getuid() or credentials.st_mode & 0o777 != 0o700:
+            raise ValueError('Invalid destination token directory.')
     if len(hosts) != 2 or any(not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]+[A-Za-z0-9]', host) for host in hosts):
         raise ValueError('Invalid IMAP hostname.')
 
@@ -161,6 +168,8 @@ def native_command(name, run, destination, hosts, arguments):
     hosts_file.write_text('127.0.0.1 localhost ' + ' '.join(hosts) + '\n')
     bundled = ROOT / 'third_party/imapsync'
     tools = ['--ro-bind', str(bundled), '/opt/arcane-tools'] if (bundled / 'imapsync').is_file() else []
+    destination_mount = ['--ro-bind', str(destination.parent), '/destination-credentials'] if destination.name == 'access-token' else [
+        '--ro-bind', str(destination), '/destination-password']
     return ['/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session',
             '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin',
             '--symlink', 'usr/sbin', '/sbin', '--symlink', 'usr/lib', '/lib',
@@ -171,7 +180,7 @@ def native_command(name, run, destination, hosts, arguments):
             '--ro-bind', str(run / 'imap0.sock'), '/relay0.sock',
             '--ro-bind', str(run / 'imap1.sock'), '/relay1.sock',
             '--ro-bind', str(run / 'source-credentials'), '/source-credentials',
-            '--ro-bind', str(destination), '/destination-password',
+            *destination_mount,
             *tools,
             '--uid', str(os.getuid()), '--gid', str(os.getgid()), '--cap-drop', 'ALL',
             '--clearenv', '--setenv', 'PATH', '/opt/arcane-tools:/usr/local/bin:/usr/bin:/bin',

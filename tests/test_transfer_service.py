@@ -27,6 +27,25 @@ class TransferServiceTest(unittest.TestCase):
         self.assertIn('SSL_verifycn_name=dest.example.com', forwarded)
         self.assertIn('/private/relay.1234abcd/source-credentials/password', forwarded)
 
+    def test_oauth_destination_uses_a_private_rotatable_token_file(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'ARCANE_WORKER_ROOT': directory}):
+            run = pathlib.Path(directory) / 'relay.1234abcd'
+            run.mkdir(mode=0o700)
+            credentials = run / 'destination-credentials'
+            credentials.mkdir(mode=0o700)
+            token = credentials / 'access-token'
+            token.write_text('fixture')
+            token.chmod(0o600)
+            hosts = ['source.example.com', 'dest.example.com']
+            args = ['--host1', hosts[0], '--host2', hosts[1], '--oauthaccesstoken2', '/destination-credentials/access-token']
+            name = 'arcane-imap-test-1234abcd'
+
+            service.runtime.validate_run(name, run, token, hosts)
+            native = service.runtime.native_command(name, run, token, hosts, args)
+            self.assertEqual(native[native.index(str(credentials)) - 1:native.index(str(credentials)) + 2],
+                             ['--ro-bind', str(credentials), '/destination-credentials'])
+            self.assertIn(str(token), service.command_for(run, token, args))
+
     def test_executable_hook_is_rejected_before_any_transfer_starts(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'ARCANE_WORKER_ROOT': directory}):
             run = pathlib.Path(directory) / 'relay.1234abcd'

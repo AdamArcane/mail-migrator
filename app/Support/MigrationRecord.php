@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\DB;
 
 final class MigrationRecord
 {
-    public const BUSY = ['preflight_running', 'test_running', 'pause_requested', 'cancel_requested'];
+    public const BUSY = ['preflight_running', 'test_running', 'verify_running', 'pause_requested', 'cancel_requested'];
 
     public static function canArchiveOrDelete(object $job): bool
     {

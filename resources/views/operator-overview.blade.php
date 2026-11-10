@@ -1,7 +1,7 @@
 @extends('operator-layout')
 @section('title', 'Overview')
 @section('content')
-<div class="page-heading"><div><p class="eyebrow">YOUR WORKSPACE</p><h1>Every migration, in view.</h1><p>Keep connections, checks, and transfers moving.</p></div>@if($enabled)<a class="button icon-label" href="{{ route('operator.new', absolute: false) }}"><x-tabler-icon name="plus" />Create invitation</a>@endif</div>
+<div class="page-heading"><div><p class="eyebrow">YOUR WORKSPACE</p><h1>Every migration, in view.</h1><p>Keep connections, checks, and transfers moving.</p></div>@if($enabled)<a class="button icon-label" href="{{ route('operator.new', absolute: false) }}"><x-tabler-icon name="plus" />New migration</a>@endif</div>
 <div class="overview-stats">
 @foreach (['attention', 'active', 'waiting', 'complete'] as $key)
 <a class="stat-card" href="{{ route('operator.index', ['status' => $key], false) }}"><span>{{ \App\Support\MigrationPresentation::FILTERS[$key] }}</span><strong>{{ number_format($counts[$key]) }}</strong><span class="stat-link">View migrations <x-tabler-icon name="arrow-right" :size="16" /></span></a>

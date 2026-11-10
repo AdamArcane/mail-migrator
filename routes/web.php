@@ -12,15 +12,15 @@ Route::get('/invite/{token}', [ClientMigrationController::class, 'invite'])
     ->where('token', '[a-f0-9]{64}')
     ->name('invite');
 
-Route::get('/oauth/google/callback', [GoogleConsentController::class, 'callback'])->name('google.callback');
+Route::get('/oauth/google/callback', [GoogleConsentController::class, 'callback'])->name('google.callback')->block(60, 10);
 
-Route::get('/oauth/microsoft/callback', [App\Http\MicrosoftConsentController::class, 'callback'])->name('microsoft.callback');
+Route::get('/oauth/microsoft/callback', [App\Http\MicrosoftConsentController::class, 'callback'])->name('microsoft.callback')->block(60, 10);
 
 Route::get('/oauth/custom/{provider}/callback', function (\Illuminate\Http\Request $request, string $provider) {
     $profile = \App\Support\CustomOAuthSource::find('oauth-'.$provider);
     abort_if($profile === null, 404);
     return (new \App\Http\CustomOAuthConsentController($profile))->callback($request);
-})->whereUuid('provider')->name('custom-oauth.callback');
+})->whereUuid('provider')->name('custom-oauth.callback')->block(60, 10);
 
 Route::prefix('migration/{id}')->where(['id' => '[0-9a-f-]{36}'])->group(function (): void {
     Route::get('/', [ClientMigrationController::class, 'status'])->name('migration.status');
@@ -75,6 +75,18 @@ Route::post('/operator/settings/notifications', [AdminSettingsController::class,
 Route::post('/operator/settings/notifications/test', [AdminSettingsController::class, 'testNotification'])->name('admin.notifications.test');
 Route::get('/operator/destinations', [OperatorController::class, 'destinations'])->name('operator.destinations');
 Route::post('/operator/destinations', [OperatorController::class, 'saveDestination'])->name('operator.destinations.save');
+Route::get('/operator/mailboxes/connect/{id?}', [App\Http\OperatorMailboxController::class, 'saved'])
+    ->whereNumber('id')->name('operator.mailbox.saved');
+Route::get('/operator/mailboxes/connection/{flow}', [App\Http\OperatorMailboxController::class, 'form'])
+    ->whereUuid('flow')->name('operator.mailbox.form');
+Route::post('/operator/mailboxes/connection/{flow}', [App\Http\OperatorMailboxController::class, 'connect'])
+    ->whereUuid('flow')->name('operator.mailbox.connect')->middleware('throttle:12,1')->block(60, 10);
+Route::post('/operator/mailboxes/connection/{flow}/confirm', [App\Http\OperatorMailboxController::class, 'confirm'])
+    ->whereUuid('flow')->name('operator.mailbox.confirm')->middleware('throttle:12,1')->block(60, 10);
+Route::get('/operator/requests/{id}/destination', [App\Http\OperatorMailboxController::class, 'destination'])
+    ->whereUuid('id')->name('operator.mailbox.destination');
+Route::get('/operator/requests/{id}/source', [App\Http\OperatorMailboxController::class, 'reconnectSource'])
+    ->whereUuid('id')->name('operator.mailbox.source');
 Route::get('/operator/invitations/new', [OperatorController::class, 'newInvitation'])->name('operator.new');
 Route::post('/operator/invites', [OperatorController::class, 'create'])->name('operator.create');
 Route::get('/operator/requests/{id}', [OperatorController::class, 'setup'])
@@ -89,6 +101,8 @@ Route::post('/operator/requests/{id}/preflight/approve', [OperatorController::cl
 Route::post('/operator/requests/{id}/preflight/reset', [OperatorController::class, 'resetPreflight'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.preflight.reset');
 Route::post('/operator/requests/{id}/start', [OperatorController::class, 'start'])
     ->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.start');
+Route::post('/operator/requests/{id}/verify', [OperatorController::class, 'verifyOnly'])
+    ->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.verify');
 Route::post('/operator/requests/{id}/retry', [OperatorController::class, 'retryWithConnection'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.retry');
 Route::post('/operator/requests/{id}/cancel', [OperatorController::class, 'cancel'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.cancel');
 Route::post('/operator/requests/{id}/pause', [OperatorController::class, 'pause'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.pause');

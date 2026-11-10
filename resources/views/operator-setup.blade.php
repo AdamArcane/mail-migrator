@@ -19,15 +19,23 @@
     <section class="operator-card form-card" aria-labelledby="setup-heading" data-migration-status data-state="{{ $job->status }}">
         @php
             [$statusLabel, $statusTone] = \App\Support\MigrationPresentation::status($job);
+            $mailboxesAvailable ??= true;
+            $destinationDraft ??= null;
+            $destinationOAuth ??= false;
+            $draftUsable ??= false;
+            $operatorSource = (bool) ($job->operator_source ?? false);
             $showTransferTracker = ! $job->archived_at && in_array($job->status, ['test_requested', 'test_running', 'test_succeeded'], true);
         @endphp
-        <div class="detail-card-heading"><h2 id="setup-heading">{{ match (true) { str_starts_with($job->status, 'preflight_') => 'Preflight review', in_array($job->status, ['test_requested', 'test_running', 'test_succeeded', 'test_failed', 'pause_requested', 'paused', 'cancel_requested', 'cancelled'], true) => 'Transfer & results', default => 'Migration setup' } }}</h2><x-migration-status-pill :tone="$statusTone" :label="$statusLabel" /></div>
+        <div class="detail-card-heading"><h2 id="setup-heading">{{ match (true) { str_starts_with($job->status, 'preflight_') => 'Preflight review', in_array($job->status, ['test_requested', 'test_running', 'verify_requested', 'verify_running', 'test_succeeded', 'test_failed', 'pause_requested', 'paused', 'cancel_requested', 'cancelled'], true) => 'Transfer & results', default => 'Migration setup' } }}</h2><x-migration-status-pill :tone="$statusTone" :label="$statusLabel" /></div>
         @include('migration-progress')
         @if ($job->archived_at)
             <p class="notice notice-action" role="status">Archived {{ $job->archived_at }} UTC. This migration is read-only. Its status remains {{ $statusLabel }}.</p>
         @endif
         @if ($credentialError)<p class="notice notice-action" role="alert">{{ $credentialError }}</p>@endif
         @php
+            $showConnectionRecovery = $mailboxesAvailable && $enabled && $active && ! $job->archived_at
+                && (in_array($job->status, ['preflight_failed', 'test_failed'], true) || ($job->status === 'awaiting_start' && $scope !== null));
+            $canReconnectSource = $mailboxesAvailable && ($operatorSource || ($job->source_provider === 'imap' && $job->imap_host && $job->imap_login));
             $showPreflight = in_array($job->status, ['preflight_requested', 'preflight_running', 'preflight_ready', 'preflight_failed'], true);
             $showSetupPanels = $job->status === 'awaiting_start' && ! $job->archived_at && $active
                 && $fresh && $sourceApproved && $enabled && $retryScope === null && ! empty($selectableFolderNames);
@@ -76,7 +84,12 @@
         @elseif ($job->status === 'awaiting_authorization')
             <p>Waiting for the recipient to connect their source mailbox.</p>
         @elseif ($job->status === 'awaiting_start' && ! $fresh)
-            <p>Ask the recipient to reopen their invitation and reconnect the source mailbox before starting.</p>
+            @if ($canReconnectSource && ! $showConnectionRecovery)
+                <p>Reconnect required.</p>
+                <a href="{{ route('operator.mailbox.source', ['id' => $job->id], false) }}">Reconnect source mailbox</a>
+            @elseif (! $showConnectionRecovery)
+                <p>Ask the recipient to reopen their invitation and reconnect the source mailbox before starting.</p>
+            @endif
         @elseif ($job->status === 'awaiting_start' && ! $sourceApproved)
             <p>Reconnect the source mailbox before continuing.</p>
         @elseif ($job->status === 'awaiting_start' && ! $enabled)
@@ -92,6 +105,9 @@
                 <p><strong>Transfer cap:</strong> {{ number_format($checkedLimits['max_bytes'] / 1048576, 1) }} MiB</p>
                 <p><strong>Copy runtime cap:</strong> {{ $copyLimits ? number_format($copyLimits['max_seconds'] / 60, 1).' minutes' : 'Reconnect to calculate the current limit' }}</p>
                 <p><strong>Token renewal:</strong> {{ $job->source_provider === 'imap' ? 'Not needed for this password connection' : ($checkedLimits['renewable'] ? 'Available' : 'Unavailable; reconnect the source for longer migrations') }}</p>
+                @if ($destinationOAuth)
+                    <p><strong>Destination OAuth renewal:</strong> {{ ($checkedLimits['destination_renewable'] ?? false) ? 'Available' : 'Unavailable' }}</p>
+                @endif
                 <p>Checked {{ $preflight->finished_at }} UTC · Valid until {{ $preflight->valid_until }} UTC</p>
                 <p>New mail may change the estimate. Destination storage quota has not been checked.</p>
                 @if ($resolvedPlan)
@@ -125,29 +141,35 @@
                     <p role="alert">This preflight is no longer current. Run preflight again before starting.</p>
                 @endif
             @endif
-            @if (in_array($job->status, ['preflight_requested', 'preflight_ready'], true)
-                || ($job->status === 'preflight_failed' && $job->test_failure_reason === 'folder_mapping_conflict'))
+            @if (in_array($job->status, ['preflight_requested', 'preflight_ready', 'preflight_failed'], true))
                 <form class="preflight-setup-actions" method="post" action="{{ route('operator.preflight.reset', ['id' => $job->id], false) }}">
                     @csrf
                     <button class="button button-secondary" type="submit">{{ $job->status === 'preflight_requested'
-                        ? 'Leave queue and edit setup' : 'Review setup and repeat preflight' }}</button>
+                        ? 'Leave queue and edit setup' : ($job->status === 'preflight_failed' ? ($retryScope !== null ? 'Review original setup' : 'Edit migration setup') : 'Review setup and repeat preflight') }}</button>
                 </form>
             @endif
         @elseif ($job->status === 'awaiting_start' && $retryScope !== null)
             @php
                 $resumeAccount = ($retryScope['managed_destination'] ?? false) ? $savedDestinations->first(
-                    fn ($account) => $account->host === $retryScope['destination_host'] && $account->login === $retryScope['destination']
+                    fn ($account) => ! ($account->reconnect ?? false) && \App\Support\MailboxConnection::matchesDestination($account, $retryScope)
                 ) : null;
+                $resumeDraft = $draftUsable && \App\Support\MailboxConnection::matchesDestination($destinationDraft, $retryScope);
+                $resumeOAuth = ($retryScope['destination_provider'] ?? 'imap') !== 'imap';
+                $resumeNeedsOAuth = $resumeOAuth && ! $resumeDraft && ! $resumeAccount;
             @endphp
             <h3>Resume migration</h3>
             <p>The original destination and folders are saved. Already-copied messages will be checked and skipped.</p>
             <p><strong>Destination:</strong> {{ $retryScope['destination'] }} · {{ $retryScope['destination_host'] }}</p>
             <p><strong>Folders:</strong> {{ implode(', ', array_map(\App\Support\SourceFolders::displayName(...), $retryScope['folders'])) }}</p>
             @include('copy-controls-summary', ['copyScope' => $retryScope])
+            @error('destination')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+            @if ($resumeNeedsOAuth)
+                <p>Reconnect required.</p>
+            @else
             <form method="post" action="{{ route('operator.start', ['id' => $job->id], false) }}">
                 @csrf
                 <input type="hidden" name="source_review_token" value="{{ $sourceReviewToken }}">
-                @if (($retryScope['managed_destination'] ?? false) && ! $resumeAccount)
+                @if (($retryScope['managed_destination'] ?? false) && ! $resumeAccount && ! $resumeDraft)
                     <div class="form-field">
                         <label for="resume-password">Destination password</label>
                         <input id="resume-password" type="password" name="password" required autocomplete="off">
@@ -164,6 +186,7 @@
                     <button type="submit">{{ $preflightRequired ? 'Run preflight to resume' : 'Resume migration' }}</button>
                 @endif
             </form>
+            @endif
         @elseif ($job->status === 'awaiting_start')
             @unless ($showSetupPanels)
                 @if ($folders === null)
@@ -172,6 +195,9 @@
                     <p>No selectable folders are visible over IMAP. Check the source account’s IMAP settings, then refresh the list.</p>
                 @endif
                 <p><a href="{{ route('operator.setup', ['id' => $job->id, 'refresh_folders' => 1], false) }}">Refresh source folders</a></p>
+                @if ($canReconnectSource && ! $showConnectionRecovery)
+                    <p><a href="{{ route('operator.mailbox.source', ['id' => $job->id], false) }}">Reconnect source mailbox</a></p>
+                @endif
             @else
                 @php
                     $tooManyFolders = count($selectableFolderNames) > \App\Support\SourceFolders::MAX_SELECTION;
@@ -201,11 +227,11 @@
                     $destinationRoot = old('destination_root', $scope['folder_tree']['root'] ?? '');
                     $managedScope = ($scope['managed_destination'] ?? false) === true;
                     $previousAccount = $managedScope ? $savedDestinations->first(
-                        fn ($account) => $account->host === $scope['destination_host'] && $account->login === $scope['destination']
+                        fn ($account) => ! ($account->reconnect ?? false) && \App\Support\MailboxConnection::matchesDestination($account, $scope)
                     ) : null;
-                    $selectedDestination = old('destination', $managedScope
-                        ? ($previousAccount ? 'saved:'.$previousAccount->id : 'new')
-                        : ($scope['destination'] ?? ''));
+                    $selectedDestination = old('destination', $draftUsable ? 'connected:'.$destinationDraft->id : ($managedScope
+                        ? ($previousAccount ? 'saved:'.$previousAccount->id : ($mailboxesAvailable ? '' : 'new'))
+                        : ($scope['destination'] ?? '')));
                 @endphp
                 <form class="migration-setup-form" method="post" action="{{ route('operator.start', ['id' => $job->id], false) }}">
                     @csrf
@@ -222,9 +248,9 @@
                             <select id="destination" name="destination" required>
                                 <option value="">Choose a destination</option>
                                 @if ($savedDestinations->isNotEmpty())
-                                    <optgroup label="Saved destinations">
+                                    <optgroup label="Saved mailboxes">
                                         @foreach ($savedDestinations as $account)
-                                            <option value="saved:{{ $account->id }}" @selected($selectedDestination === 'saved:'.$account->id)>{{ $account->login }} · {{ $account->host }}</option>
+                                            <option value="saved:{{ $account->id }}" @disabled($account->reconnect ?? false) @selected($selectedDestination === 'saved:'.$account->id)>{{ $account->login }} · {{ $account->host }}{{ ($account->security ?? 'tls') === 'starttls' ? ' · STARTTLS' : '' }}{{ ($account->provider ?? 'imap') !== 'imap' ? ' · '.$account->label : '' }}{{ ($account->reconnect ?? false) ? ' · Reconnect required' : '' }}</option>
                                         @endforeach
                                     </optgroup>
                                 @endif
@@ -235,23 +261,28 @@
                                         @endforeach
                                     </optgroup>
                                 @endif
-                                <option value="new" @selected($selectedDestination === 'new')>Add a new destination</option>
+                                @if ($destinationDraft)
+                                    <option value="connected:{{ $destinationDraft->id }}" @disabled(! $draftUsable) @selected($selectedDestination === 'connected:'.$destinationDraft->id)>{{ $destinationDraft->login }} · {{ $destinationDraft->host }}{{ $draftUsable ? ' · Connected' : ' · Reconnect required' }}</option>
+                                @endif
+                                @unless ($mailboxesAvailable)
+                                    <option value="new" @selected($selectedDestination === 'new')>Add a new destination</option>
+                                @endunless
                             </select>
                             @error('destination')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                            @if ($mailboxesAvailable)
+                                <a href="{{ route('operator.mailbox.destination', ['id' => $job->id], false) }}">Connect a new destination mailbox</a>
+                            @endif
                         </div>
-                        <fieldset id="new-destination" class="form-field folder-options">
-                            <legend>New destination details</legend>
-                            @include('destination-fields', [
-                                'defaultHost' => $managedScope ? $scope['destination_host'] : '',
-                                'defaultLogin' => $managedScope ? $scope['destination'] : '',
-                            ])
-                            <label>
-                                <input type="checkbox" name="save_destination" value="1" @checked(old('save_destination') === '1')>
-                                Save to Destinations for future migrations
-                            </label>
-                            <p class="field-hint">Leave this unchecked to use the new account only for this migration.</p>
-                            @error('save_destination')<p class="field-error" role="alert">{{ $message }}</p>@enderror
-                        </fieldset>
+                        @unless ($mailboxesAvailable)
+                            <fieldset id="new-destination" class="form-field folder-options">
+                                <legend>New destination details</legend>
+                                @include('destination-fields', [
+                                    'defaultHost' => $managedScope ? $scope['destination_host'] : '',
+                                    'defaultLogin' => $managedScope ? $scope['destination'] : '',
+                                ])
+                                <label><input type="checkbox" name="save_destination" value="1" @checked(old('save_destination') === '1')> Save to Mailboxes for future migrations</label>
+                            </fieldset>
+                        @endunless
                     </x-migration-panel-section>
                     <x-migration-panel-section title="Folders" id="setup-folders" :open="$foldersOpen" data-folder-picker>
                         <x-slot:summary>
@@ -316,7 +347,7 @@
                     <div class="form-actions"><button type="submit">{{ $preflightRequired ? 'Run preflight' : 'Start migration' }}</button></div>
                 </form>
             @endunless
-        @elseif (! $showTransferTracker)
+        @elseif (! $showTransferTracker && ! in_array($job->status, ['verify_requested', 'verify_running'], true))
             <p>{{ match ($job->status) {
                 'test_failed' => 'Migration needs review',
                 default => 'Pending',
@@ -336,25 +367,64 @@
                 <button class="button-danger" type="submit">Cancel {{ str_starts_with($job->status, 'preflight_') ? 'preflight' : 'migration' }}</button>
             </form>
         @endif
-        @if ($job->test_rerun_copied !== null)
+        @if ($job->test_rerun_copied !== null && ($progress->kind ?? null) !== 'verify')
             <p>{{ number_format($job->test_messages_copied) }} copied · {{ number_format($job->test_messages_skipped) }} skipped · {{ number_format($job->test_rerun_copied) }} copied on rerun</p>
         @endif
+        @if ($showConnectionRecovery && ($canReconnectSource || $job->has_operator_links || $scope !== null))
+            <div class="scope-summary">
+                <h3>Mailbox connections</h3>
+                <p>Reconnect either mailbox to check its login before trying again.</p>
+                <div class="form-actions">
+                    @if ($canReconnectSource)
+                        <a class="button button-secondary" href="{{ route('operator.mailbox.source', ['id' => $job->id], false) }}">Reconnect source mailbox</a>
+                    @elseif ($job->has_operator_links)
+                        <a class="button button-secondary" href="{{ route('operator.links', ['id' => $job->id], false) }}" data-modal-open data-modal-title="Source invitation links">Open source invitation links</a>
+                    @endif
+                    @if ($scope !== null)
+                        <a class="button button-secondary" href="{{ route('operator.mailbox.destination', ['id' => $job->id, 'reconnect' => 1], false) }}">Reconnect destination mailbox</a>
+                    @endif
+                </div>
+            </div>
+        @endif
+        @if (($verifyScope ?? null) !== null)
+            <div class="form-actions">
+                @if ($verifyNeedsDestination)
+                    <p>Reconnect the original destination to check for missing messages.</p>
+                    @unless ($showConnectionRecovery)
+                        <a href="{{ route('operator.mailbox.destination', ['id' => $job->id, 'reconnect' => 1], false) }}">Reconnect destination mailbox</a>
+                    @endunless
+                @else
+                    <form method="post" action="{{ route('operator.verify', ['id' => $job->id], false) }}">
+                        @csrf
+                        @if ($verifyNeedsPassword)
+                            <label for="verify-password">Original destination password</label>
+                            <input id="verify-password" type="password" name="password" required autocomplete="off">
+                            @error('password')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                        @endif
+                        @error('verification')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                        <p class="field-hint">Check the original mailboxes and folders for missing messages.</p>
+                        <button type="submit">Verify only</button>
+                    </form>
+                @endif
+            </div>
+        @endif
         @if (in_array($job->status, ['test_failed', 'preflight_failed', 'cancelled'], true))
-            @unless ($showPreflight)
+            @unless ($showPreflight || ($progress->kind ?? null) === 'verify')
                 <p>{{ (\App\Support\TestFailure::tryFrom($job->test_failure_reason ?? '') ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
             @endunless
             @if (! $job->archived_at && $active && $enabled)
                 @if ($fresh && $job->status !== 'cancelled')
-                    <p>The saved source connection can be reused. The recipient does not need to reconnect.</p>
                     <form method="post" action="{{ route('operator.retry', ['id' => $job->id], false) }}">
                         @csrf
                         <button type="submit">Review and retry</button>
                     </form>
-                @else
-                <form method="post" action="{{ route('operator.reauthorize', ['id' => $job->id], false) }}">
-                    @csrf
-                    <button type="submit">Request fresh authorization</button>
-                </form>
+                @elseif (! $showConnectionRecovery && $canReconnectSource)
+                    <a href="{{ route('operator.mailbox.source', ['id' => $job->id], false) }}">Reconnect source mailbox</a>
+                @elseif (! $showConnectionRecovery || ! $canReconnectSource)
+                    <form method="post" action="{{ route('operator.reauthorize', ['id' => $job->id], false) }}">
+                        @csrf
+                        <button type="submit">Request fresh authorization</button>
+                    </form>
                 @endif
             @endif
         @endif
@@ -378,9 +448,9 @@
             @forelse ($attempts as $attempt)
                 @php($attemptScope = \App\Support\TestJobScope::decode($attempt->scope))
                 <article class="migration-history-entry">
-                    <p><strong>{{ $attempt->kind === 'preflight' ? 'Preflight: ' : '' }}{{ ucfirst($attempt->status) }}</strong> · Started {{ $attempt->started_at }} UTC</p>
+                    <p><strong>{{ match ($attempt->kind) { 'preflight' => 'Preflight: ', 'verify' => 'Verify only: ', default => '' } }}{{ ucfirst($attempt->status) }}</strong> · Started {{ $attempt->started_at }} UTC</p>
                     @if (in_array($attempt->status, ['running', 'pausing', 'cancelling'], true) && $attempt->phase)
-                        <p>Current step: {{ ['login' => 'Checking connections', 'preview' => 'Previewing migration', 'copy' => 'Copying messages', 'rerun' => 'Verifying migration'][$attempt->phase] ?? 'Working' }}</p>
+                        <p>Current step: {{ ['login' => 'Checking connections', 'preview' => 'Previewing migration', 'copy' => 'Copying messages', 'rerun' => 'Verifying migration', 'verify' => 'Checking for missing messages'][$attempt->phase] ?? 'Working' }}</p>
                         <p>Last activity {{ $attempt->last_heartbeat_at }} UTC · Runtime limit {{ $attempt->hard_deadline_at }} UTC</p>
                     @endif
                     @if ($attempt->finished_at)<p>Finished {{ $attempt->finished_at }} UTC</p>@endif
@@ -394,6 +464,9 @@
                     @if ($attempt->failure_reason)
                         <p>{{ \App\Support\TestFailure::from($attempt->failure_reason)->guidance() }}</p>
                     @endif
+                    @if ($attempt->kind === 'verify' && $attempt->messages_total !== null)
+                        <p>{{ number_format($attempt->messages_total) }} missing</p>
+                    @endif
                     @if ($attempt->copied !== null)
                         <p>{{ number_format($attempt->copied) }} copied · {{ number_format($attempt->skipped) }} skipped · {{ number_format($attempt->rerun_copied) }} copied on rerun</p>
                     @endif
@@ -405,6 +478,8 @@
     </div>
     <code class="request-id">{{ $job->id }}</code>
 </div>
-<script src="/operator-destination.js" defer></script>
+@unless ($mailboxesAvailable)
+    <script src="/operator-destination.js" defer></script>
+@endunless
 <script src="/source-folder-picker.js" defer></script>
 @endsection

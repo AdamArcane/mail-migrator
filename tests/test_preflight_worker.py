@@ -66,3 +66,37 @@ printf 'claimed:%s\\n' "$claimed"
         self.assertIn('phase:copy:', result.stdout)
         self.assertIn('phase:rerun:', result.stdout)
         self.assertNotIn('artisan:preflight-succeeded', result.stdout)
+
+    def test_verify_only_runs_one_dry_comparison_and_validates_its_result(self):
+        script = r'''set -euo pipefail
+run=$1
+use_folder_plan=true
+claimed=true
+printf '%s\n' '{"resolved_folder_plan":{"paths":[{"source":"INBOX","target":"Imported/INBOX"}]}}' > "$run/attempt.json"
+source worker/transfer-phases
+apply_folder_plan() {
+    python3 -c 'import json, sys; assert json.load(sys.stdin)["paths"][0]["target"] == "Imported/INBOX"' < "$run/folder-plan.json"
+}
+run_phase() {
+    printf 'phase:%s:%s\n' "$1" "$2"
+    printf '%s\n' "$SUMMARY" > "$run/verify.log"
+}
+artisan() { printf 'artisan:%s\n' "$*"; }
+run_verification
+printf 'claimed:%s\n' "$claimed"
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            for summary, expected in (
+                ('Messages transferred : 0 (could be 2 without --dry mode)', 'artisan:verify-finished --missing=2'),
+                ('Messages transferred : 0 (could be 0 without --dry mode)', 'artisan:verify-finished --missing=0'),
+                ('Messages transferred : 2', None),
+            ):
+                with self.subTest(summary=summary):
+                    result = subprocess.run(['bash', '-c', script, 'test', directory], cwd=ROOT,
+                                            env=dict(os.environ, SUMMARY=summary), capture_output=True, text=True, timeout=5)
+                    if expected is None:
+                        self.assertEqual(result.stdout.splitlines(), ['phase:verify:--dry'])
+                        self.assertNotEqual(result.returncode, 0)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stdout.splitlines(), ['phase:verify:--dry', expected, 'claimed:false'])

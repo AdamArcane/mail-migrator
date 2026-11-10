@@ -15,7 +15,7 @@ final class MigrationPresentation
         }
         $states = match ($filter) {
             'attention' => ['awaiting_start', 'preflight_ready', 'preflight_failed', 'test_failed', 'paused'],
-            'active' => ['preflight_requested', 'preflight_running', 'test_requested', 'test_running', 'cancel_requested', 'pause_requested'],
+            'active' => ['preflight_requested', 'preflight_running', 'test_requested', 'test_running', 'verify_requested', 'verify_running', 'cancel_requested', 'pause_requested'],
             'waiting' => ['awaiting_authorization'],
             'complete' => ['test_succeeded'],
             'cancelled' => ['cancelled'],
@@ -37,6 +37,8 @@ final class MigrationPresentation
             'preflight_ready' => ['Review preflight', 'ready'],
             'preflight_failed' => ['Preflight needs review', 'attention'],
             'test_requested' => ['Queued', 'progress'],
+            'verify_requested' => ['Verification queued', 'progress'],
+            'verify_running' => ['Verifying', 'progress'],
             'test_running' => ['In progress', 'progress'],
             'pause_requested' => ['Pausing', 'progress'],
             'paused' => ['Paused', 'attention'],

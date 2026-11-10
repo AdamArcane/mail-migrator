@@ -72,7 +72,7 @@ final class OAuthSettingsController
                 return;
             }
             if (DB::table('migration_requests')->where('source_provider', $provider)
-                ->whereIn('status', ['test_requested', 'test_running', 'preflight_requested', 'preflight_running', 'cancel_requested'])->exists()) {
+                ->whereIn('status', ['test_requested', 'test_running', 'preflight_requested', 'preflight_running', 'verify_requested', 'verify_running', 'cancel_requested'])->exists()) {
                 throw ValidationException::withMessages(['client_id' => 'Wait for this provider’s queued or running migrations to finish before changing OAuth settings.'])->errorBag($provider);
             }
             DB::table('oauth_settings')->upsert([[

@@ -5,7 +5,7 @@
     $manual = $job->start_policy === 'manual';
     $canPause = $showWorkflowActions && $manual && in_array($job->status, ['test_requested', 'test_running'], true);
     $canResume = $showWorkflowActions && $enabled && $manual && $job->status === 'paused';
-    $canReauthorize = $showWorkflowActions && $enabled && ! $fresh && in_array($job->status, ['test_failed', 'cancelled'], true);
+    $canReauthorize = ! ($job->operator_source ?? false) && $showWorkflowActions && $enabled && ! $fresh && in_array($job->status, ['test_failed', 'cancelled'], true);
 @endphp
 <details class="migration-actions-menu" name="migration-actions">
     <summary aria-label="Migration actions for {{ $job->name ?: 'Unnamed migration' }}" title="Migration actions">

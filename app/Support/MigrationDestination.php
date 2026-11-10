@@ -2,8 +2,6 @@
 
 namespace App\Support;
 
-use Illuminate\Support\Facades\DB;
-
 final class MigrationDestination
 {
     private const HOST = '/\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?\z/i';
@@ -27,8 +25,8 @@ final class MigrationDestination
 
     public static function save(string $host, string $login, string $encrypted): void
     {
-        DB::table('saved_destinations')->upsert([
-            'host' => $host, 'login' => $login, 'encrypted_password' => $encrypted,
-        ], ['login', 'host'], ['encrypted_password']);
+        MailboxConnection::save((object) [
+            'host' => $host, 'login' => $login, 'provider' => 'imap', 'security' => 'tls', 'encrypted_password' => $encrypted,
+        ]);
     }
 }

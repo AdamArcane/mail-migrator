@@ -23,6 +23,16 @@ final class WorkerLimits
                 $maxSeconds = max(1, min($maxSeconds, (int) now()->diffInSeconds(Carbon::parse($request->google_token_expires_at), false) - 60));
             }
         }
-        return ['max_seconds' => $maxSeconds, 'max_bytes' => $maxBytes, 'renewable' => $renewable];
+        $limits = ['max_seconds' => $maxSeconds, 'max_bytes' => $maxBytes, 'renewable' => $renewable];
+        $destination = MailboxConnection::find($request->destination_mailbox_id ?? null);
+        if ($destination !== null) {
+            $limits['destination_renewable'] = GoogleCredentials::canRefresh($destination);
+            if (! $limits['destination_renewable']) {
+                $remaining = (int) now()->diffInSeconds(Carbon::parse($destination->google_token_expires_at), false) - 60;
+                $limits['max_seconds'] = max(1, min($maxSeconds, 900, $remaining));
+            }
+        }
+
+        return $limits;
     }
 }

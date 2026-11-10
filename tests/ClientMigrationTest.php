@@ -262,9 +262,9 @@ final class ClientMigrationTest extends TestCase
         $this->guestOperator()->get('/operator', ['Tailscale-User-Login' => 'other@example.com'])->assertRedirect('/operator/login');
         $this->guestOperator()->get('/operator/destinations')->assertRedirect('/operator/login');
         $this->guestOperator()->post('/operator/destinations', ['host' => 'mx.example.com'])->assertRedirect('/operator/login');
-        $this->get('/operator', $this->signInOperator())->assertOk()->assertSee('Create invitation')->assertDontSee('migration-name');
+        $this->get('/operator', $this->signInOperator())->assertOk()->assertSee('New migration')->assertDontSee('migration-name');
         $this->get('/operator/invitations/new', $this->signInOperator())->assertOk()
-            ->assertSee('Migration name')->assertDontSee('name="source_email"', false)->assertSee('Create invitation');
+            ->assertSee('Migration name')->assertDontSee('name="source_email"', false)->assertSee('New migration');
         $this->post('/operator/invites', [], $this->signInOperator())->assertSessionHasErrors(['name']);
         $this->post('/operator/invites', ['name' => 'Unsupported', 'provider' => 'microsoft'], $this->signInOperator())
             ->assertSessionHasErrors('provider');
@@ -410,7 +410,7 @@ final class ClientMigrationTest extends TestCase
                 'google_token_expires_at' => now()->addHour(),
             ]);
             $setup = '/operator/requests/'.$job->id;
-            $this->get($setup, $this->signInOperator())->assertOk()->assertSee('Add a new destination')->assertDontSee($password);
+            $this->get($setup, $this->signInOperator())->assertOk()->assertSee('Connect a new destination mailbox')->assertDontSee($password);
             $this->post($setup.'/start', $selection + ['folders' => ['Arcane-IMAP-Test']] + $this->review($job->id), $this->signInOperator())->assertStatus(303);
             $queued = DB::table('migration_requests')->where('id', $job->id)->first();
             $scope = json_decode($queued->test_job_scope, true, flags: JSON_THROW_ON_ERROR);

@@ -5,7 +5,7 @@
 <div class="page-heading">
     <div>
         <h1>{{ $archivedView ? 'Archived migrations' : 'Migrations' }}</h1>
-        <p>{{ $archivedView ? 'Review and restore archived migrations. Their status and history are preserved.' : 'Create invitations, track authorization, and start migrations.' }}</p>
+        <p>{{ $archivedView ? 'Review and restore archived migrations. Their status and history are preserved.' : 'New migrations, track authorization, and start migrations.' }}</p>
     </div>
     <div class="form-actions">
         @if ($archivedView)
@@ -14,7 +14,7 @@
             <a class="button button-secondary icon-label" href="{{ route('operator.archived', absolute: false) }}"><x-tabler-icon name="archive" />View archived</a>
         @endif
         @if ($enabled && ! $archivedView)
-            <a class="button icon-label" href="{{ route('operator.new', absolute: false) }}"><x-tabler-icon name="plus" />Create invitation</a>
+            <a class="button icon-label" href="{{ route('operator.new', absolute: false) }}"><x-tabler-icon name="plus" />New migration</a>
         @endif
     </div>
 </div>
@@ -62,7 +62,9 @@
                 @endif
             </td>
             <td role="cell">
-                @if ($job->test_rerun_copied !== null)
+                @if ($job->verified_missing !== null)
+                    <div>{{ $job->verified_missing === 0 ? 'Verified · no messages left to copy' : number_format($job->verified_missing).' missing' }}</div>
+                @elseif ($job->test_rerun_copied !== null)
                     <div>{{ number_format($job->test_messages_copied) }} copied · {{ number_format($job->test_messages_skipped) }} skipped</div>
                     @if ($job->status === 'test_succeeded')
                         <div>Rerun added no duplicates (0 copied)</div>
@@ -74,7 +76,7 @@
                 @endif
                 @if (in_array($job->status, ['test_failed', 'cancelled'], true))
                     <p class="field-hint">{{ (\App\Support\TestFailure::tryFrom($job->test_failure_reason ?? '') ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
-                @elseif ($job->test_rerun_copied === null && $job->status !== 'test_succeeded')
+                @elseif ($job->verified_missing === null && $job->test_rerun_copied === null && $job->status !== 'test_succeeded')
                     <span class="no-results">—</span>
                 @endif
             </td>

@@ -72,7 +72,7 @@ final class CustomOAuthConsentController extends OAuthConsentController
         ], encoding_type: PHP_QUERY_RFC3986), 303);
     }
 
-    protected function verifiedToken(string $code, string $verifier): ?array
+    protected function verifiedToken(string $code, string $verifier, bool $operator = false): ?array
     {
         try {
             $response = CustomOAuthSource::request($this->profile->token_url)->asForm()->post($this->profile->token_url, [
@@ -89,14 +89,15 @@ final class CustomOAuthConsentController extends OAuthConsentController
             $token = $response->json();
             if (! CustomOAuthSource::validAccessToken($token['access_token'] ?? null)
                 || ! is_int($token['expires_in'] ?? null) || $token['expires_in'] <= 60
-                || (isset($token['refresh_token']) && (! is_string($token['refresh_token']) || ! preg_match('/^\S+$/D', $token['refresh_token'])))) {
+                || (isset($token['refresh_token']) && (! is_string($token['refresh_token']) || ! preg_match('/^\S+$/D', $token['refresh_token'])))
+                || (isset($token['refresh_token_expires_in']) && (! is_int($token['refresh_token_expires_in']) || $token['refresh_token_expires_in'] <= 0))) {
                 return null;
             }
             $identity = CustomOAuthSource::identity($this->profile, $token['access_token']);
             if ($identity === null || ! CustomOAuthSource::validIdToken($this->profile, $token['id_token'] ?? null, hash('sha256', $verifier), $identity['subject'])) {
                 return null;
             }
-            return $identity + array_intersect_key($token, array_flip(['access_token', 'expires_in', 'refresh_token']));
+            return $identity + array_intersect_key($token, array_flip(['access_token', 'expires_in', 'refresh_token', 'refresh_token_expires_in']));
         } catch (\RuntimeException) {
             return null;
         }

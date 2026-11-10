@@ -3,6 +3,8 @@
 namespace App\Http;
 
 use App\Support\SourceMailbox;
+use App\Support\GoogleCredentials;
+use App\Support\MailboxConnection;
 use Illuminate\Support\Str;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\RedirectResponse;
@@ -16,7 +18,7 @@ abstract class OAuthConsentController
 
     abstract protected function authorizationRedirect(string $state, string $verifier): RedirectResponse;
 
-    abstract protected function verifiedToken(string $code, string $verifier): ?array;
+    abstract protected function verifiedToken(string $code, string $verifier, bool $operator = false): ?array;
 
     public function start(Request $request, string $id): RedirectResponse
     {
@@ -55,10 +57,58 @@ abstract class OAuthConsentController
         return $this->authorizationRedirect($state, $verifier);
     }
 
+    public function startOperator(Request $request, string $flow): RedirectResponse
+    {
+        abort_unless(static::enabled(), 404);
+        $state = bin2hex(random_bytes(32));
+        $verifier = bin2hex(random_bytes(32));
+        $redirect = $this->authorizationRedirect($state, $verifier);
+        $request->session()->forget('operator_mailboxes.'.$flow.'.pending');
+        $request->session()->put('operator_mailboxes.'.$flow.'.oauth', [
+            'provider' => $this->provider(), 'state' => $state, 'verifier' => $verifier, 'url' => $redirect->getTargetUrl(),
+        ]);
+
+        return OperatorMailboxController::redirectToFlow($flow);
+    }
+
+    private function operatorCallback(Request $request, string $flow, array $oauth): RedirectResponse
+    {
+        abort_unless(static::enabled(), 404);
+        OperatorMailboxController::context($request, $flow);
+        $request->session()->forget('operator_mailboxes.'.$flow.'.oauth');
+        $code = $request->query('code');
+        try {
+            $token = ! $request->query->has('error') && is_string($code) && $code !== ''
+                ? $this->verifiedToken($code, $oauth['verifier'], operator: true) : null;
+        } catch (ConnectionException) {
+            $token = null;
+        }
+        $host = MailboxConnection::oauthHost($this->provider());
+        if ($token === null || $host === null) {
+            $request->session()->flash('operator_mailbox_error', 'Could not connect to '.$this->label().'. Try again and allow mail access.');
+        } else {
+            $mailbox = MailboxConnection::create(GoogleCredentials::rotated($token) + [
+                'provider' => $this->provider(), 'host' => $host, 'login' => $token['email'],
+                'security' => 'tls', 'subject' => $token['subject'] ?? null,
+            ]);
+            $request->session()->put('operator_mailboxes.'.$flow.'.pending', $mailbox->id);
+        }
+
+        return OperatorMailboxController::redirectToFlow($flow);
+    }
+
     public function callback(Request $request): RedirectResponse
     {
         $flow = $request->session()->get($this->provider().'_flow');
         $state = $request->query('state');
+
+        foreach ($request->session()->get('operator_mailboxes', []) as $id => $context) {
+            $oauth = $context['oauth'] ?? null;
+            if (is_string($state) && $oauth !== null && $context['expires'] > now()->timestamp
+                && $oauth['provider'] === $this->provider() && hash_equals($oauth['state'], $state)) {
+                return app(OperatorSession::class)->handle($request, fn () => $this->operatorCallback($request, $id, $oauth));
+            }
+        }
 
         abort_unless(static::enabled()
             && is_array($flow)

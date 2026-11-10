@@ -27,7 +27,7 @@ def command_for(run, destination, arguments):
         arguments[arguments.index(option) + 1] = '127.0.0.1'
     replacements = {
         '/source-credentials/': str(run / 'source-credentials') + '/',
-        '/destination-password': str(destination),
+        ('/destination-credentials/access-token' if destination.name == 'access-token' else '/destination-password'): str(destination),
     }
     for index, value in enumerate(arguments):
         for old, new in replacements.items():
@@ -53,8 +53,8 @@ def execute(run, request):
         raise ValueError('Invalid transfer arguments.')
     # Reject executable hooks and all flags outside the application's transfer contract.
     valued = {'--host1', '--host2', '--port1', '--port2', '--user1', '--user2', '--passfile1', '--passfile2',
-              '--oauthaccesstoken1', '--sslargs1', '--sslargs2', '--exitwhenover', '--f1f2', '--search', '--sep2'}
-    flags = {'--ssl1', '--ssl2', '--tls1', '--noautomap', '--noexpunge1', '--noexpunge2', '--noresyncflags',
+              '--oauthaccesstoken1', '--oauthaccesstoken2', '--sslargs1', '--sslargs2', '--exitwhenover', '--f1f2', '--search', '--sep2'}
+    flags = {'--ssl1', '--ssl2', '--tls1', '--tls2', '--noautomap', '--noexpunge1', '--noexpunge2', '--noresyncflags',
              '--nolog', '--noreleasecheck', '--nosslcheck', '--justlogin', '--justfolderlists', '--dry', '--skipcrossduplicates'}
     index = 0
     while index < len(arguments):

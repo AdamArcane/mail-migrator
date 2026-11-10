@@ -34,7 +34,7 @@ final class MicrosoftConsentController extends OAuthConsentController
         ], encoding_type: PHP_QUERY_RFC3986), 303);
     }
 
-    protected function verifiedToken(string $code, string $verifier): ?array
+    protected function verifiedToken(string $code, string $verifier, bool $operator = false): ?array
     {
         $settings = OAuthSettings::get('microsoft');
         $response = Http::asForm()->timeout(12)->withoutRedirecting()->post(MicrosoftOAuth::endpoint('token', $settings), [
@@ -55,9 +55,10 @@ final class MicrosoftConsentController extends OAuthConsentController
         if ($email === null || ! MicrosoftOAuth::hasMailScope($token['scope'] ?? null)
             || ! is_string($token['access_token'] ?? null) || ! preg_match('/^\S+$/D', $token['access_token'])
             || ! is_int($token['expires_in'] ?? null) || $token['expires_in'] <= 60
-            || ! is_string($token['refresh_token'] ?? null) || ! preg_match('/^\S+$/D', $token['refresh_token'])) {
+            || (! $operator && ! isset($token['refresh_token']))
+            || (isset($token['refresh_token']) && (! is_string($token['refresh_token']) || ! preg_match('/^\S+$/D', $token['refresh_token'])))) {
             return null;
         }
-        return ['email' => $email, 'access_token' => $token['access_token'], 'expires_in' => $token['expires_in'], 'refresh_token' => $token['refresh_token']];
+        return ['email' => $email] + array_intersect_key($token, array_flip(['access_token', 'expires_in', 'refresh_token']));
     }
 }

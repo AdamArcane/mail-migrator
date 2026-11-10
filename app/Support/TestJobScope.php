@@ -33,9 +33,18 @@ final class TestJobScope
 
     public static function approved(array $scope): bool
     {
+        $provider = $scope['destination_provider'] ?? 'imap';
+        $port = $scope['destination_port'] ?? 993;
+        $security = $scope['destination_security'] ?? 'tls';
+        $host = $scope['destination_host'];
+        $login = $scope['destination'];
         $destinationApproved = ($scope['managed_destination'] ?? false) === true
-            ? MigrationDestination::validEndpoint($scope['destination_host'], $scope['destination'])
-            : (self::destinations()[$scope['destination']] ?? null) === $scope['destination_host'];
+            ? is_string($provider) && is_int($port) && is_string($security) && is_string($host) && is_string($login)
+                && ImapEndpoint::valid($host, $port, $security, $login)
+                && ($provider === 'imap' || ($port === 993 && $host === MailboxConnection::oauthHost($provider) && SourceMailbox::valid($login)
+                    && (! str_starts_with($provider, CustomOAuthSource::PREFIX)
+                        || (is_string($scope['destination_subject'] ?? null) && preg_match('/^[\x21-\x7e]{1,255}$/D', $scope['destination_subject'])))))
+            : $provider === 'imap' && $port === 993 && $security === 'tls' && (self::destinations()[$login] ?? null) === $host;
 
         return SourceConnection::validScope($scope)
             && $destinationApproved

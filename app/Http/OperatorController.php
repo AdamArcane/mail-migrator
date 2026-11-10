@@ -5,6 +5,9 @@ namespace App\Http;
 use App\Support\GoogleImapFolders;
 use App\Support\CopyControls;
 use App\Support\MigrationDestination;
+use App\Support\MigrationVerification;
+use App\Support\MailboxConnection;
+use App\Support\SupportedSourceProviders;
 use App\Support\SourceFolders;
 use App\Support\SourceMailbox;
 use App\Support\SourceConnection;
@@ -43,9 +46,11 @@ final class OperatorController
 
         return response()->view('operator', [
             'jobs' => $query->latest('created_at')->orderBy('id')->select([
-                    'id', 'name', 'status', 'start_policy', 'archived_at', 'expires_at', 'google_token_expires_at', 'google_authorized_email', 'expected_source_email', 'google_refresh_token_expires_at', 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login',
+                    'id', 'name', 'status', 'start_policy', 'archived_at', 'expires_at', 'google_token_expires_at', 'google_authorized_email', 'expected_source_email', 'google_refresh_token_expires_at', ...$this->operatorSourceColumns(), 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login',
                     'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'test_failure_reason',
-                ])->selectRaw('operator_invitation_token IS NOT NULL AS has_operator_links')
+                ])->addSelect(['verified_missing' => DB::table('migration_attempts')->select('messages_total')
+                    ->whereColumn('migration_attempts.id', 'migration_requests.active_attempt_id')->where('kind', 'verify')->where('status', 'succeeded')])
+                ->selectRaw('operator_invitation_token IS NOT NULL AS has_operator_links')
                 ->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->selectRaw('imap_password IS NOT NULL AS imap_has_password')->paginate(20)->withQueryString(),
             'enabled' => \App\Support\SupportedSourceProviders::labels() !== [] && config('migrator.start_policy') === 'manual',
             'archivedView' => $archivedView,
@@ -76,6 +81,7 @@ final class OperatorController
         $this->authorize($request);
         return response()->view('operator-destinations', [
             'saved' => $this->savedDestinations(),
+            'mailboxesAvailable' => MailboxConnection::available(),
         ], headers: ['Content-Security-Policy' => self::POLICY, 'Cache-Control' => 'no-store']);
     }
 
@@ -96,7 +102,7 @@ final class OperatorController
             ->select([
                 'id', 'name', 'status', 'start_policy', 'archived_at', 'expires_at', 'google_authorized_email', 'google_oauth',
                 'google_token_expires_at', 'test_job_scope', 'test_failure_reason', 'expected_source_email',
-                'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'google_refresh_token_expires_at', 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login', 'cancel_requested_at', 'cancelled_at', 'recipient_note',
+                'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'google_refresh_token_expires_at', ...$this->operatorSourceColumns(), 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login', 'cancel_requested_at', 'cancelled_at', 'recipient_note',
             ])->selectRaw('operator_invitation_token IS NOT NULL AS has_operator_links')
                 ->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->selectRaw('imap_password IS NOT NULL AS imap_has_password')->first();
         abort_if($job === null, 404);
@@ -120,12 +126,16 @@ final class OperatorController
             } catch (TokenRefreshFailure $error) {
                 $fresh = ! $error->permanent;
                 $credentialError = $error->permanent
-                    ? SourceConnection::label($job).' connection needs to be renewed. Ask the recipient to reconnect.'
+                    ? SourceConnection::label($job).' connection needs to be renewed.'
+                        .($job->operator_source ? '' : ' Ask the recipient to reconnect.')
                     : 'Source authorization could not be renewed right now. Refresh setup to try again.';
             }
         }
 
         $preflightJob = DB::table('migration_requests')->where('id', $id)->first();
+        $draft = MailboxConnection::find($preflightJob->destination_draft_id ?? null);
+        $verifyScope = $enabled && $fresh ? MigrationVerification::eligible($preflightJob) : null;
+        $verifyDestination = $verifyScope === null ? null : MigrationVerification::destination($preflightJob, $verifyScope);
         $preflight = DB::table('migration_attempts')->where('id', $preflightJob->active_attempt_id)
             ->where('request_id', $id)->where('kind', 'preflight')->first();
 
@@ -146,8 +156,19 @@ final class OperatorController
             'preflightCurrent' => $job->archived_at === null ? \App\Support\MigrationPreflight::current($preflightJob, $preflightJob->active_attempt_id) : null,
             'preflightRequired' => $retryScope === null || isset($retryScope['folder_tree']) || (bool) config('migrator.preflight_required', true),
             'preflight' => $preflight,
+            'verifyScope' => $verifyScope,
+            'verifyNeedsPassword' => $verifyScope !== null && ($verifyScope['managed_destination'] ?? false)
+                && ($verifyScope['destination_provider'] ?? 'imap') === 'imap' && $verifyDestination === null,
+            'verifyNeedsDestination' => $verifyScope !== null && ($verifyScope['destination_provider'] ?? 'imap') !== 'imap'
+                && $verifyDestination === null,
             'destinations' => TestJobScope::destinations(),
             'savedDestinations' => $this->savedDestinations(),
+            'mailboxesAvailable' => MailboxConnection::available(),
+            'destinationDraft' => $draft === null ? null : (object) array_intersect_key((array) $draft, array_flip([
+                'id', 'login', 'host', 'provider', 'security', 'subject',
+            ])),
+            'draftUsable' => MailboxConnection::destinationUsable($draft),
+            'destinationOAuth' => isset($preflightJob->destination_mailbox_id),
             'folders' => $folders === null ? null : SourceFolders::tree($folders),
             'selectableFolderNames' => array_values(array_unique(array_column(array_filter($folders ?? [],
                 fn (array $folder) => $folder['selectable'] && SourceFolders::validName($folder['name'])), 'name'))),
@@ -159,18 +180,30 @@ final class OperatorController
         $this->authorize($request);
 
         return response()->view('operator-create', [
-            'enabled' => \App\Support\SupportedSourceProviders::labels() !== [] && config('migrator.start_policy') === 'manual',
-        ]);
+            'enabled' => SupportedSourceProviders::labels() !== [] && config('migrator.start_policy') === 'manual',
+            'saved' => $this->savedDestinations(),
+            'mailboxesAvailable' => MailboxConnection::available(),
+        ], headers: ['Content-Security-Policy' => self::POLICY]);
     }
 
     public function create(Request $request): RedirectResponse
     {
         $this->authorize($request);
-        abort_unless(\App\Support\SupportedSourceProviders::labels() !== [] && config('migrator.start_policy') === 'manual', 409);
+        abort_unless(SupportedSourceProviders::labels() !== [] && config('migrator.start_policy') === 'manual', 409);
         $input = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'provider' => ['sometimes', 'string', Rule::in(['google', 'imap'])],
+            'source_mode' => ['sometimes', Rule::in(['saved', 'new', 'invite'])],
+            'source_mailbox' => ['required_if:source_mode,saved', 'nullable', 'integer'],
         ]);
+        $mode = $input['source_mode'] ?? 'invite';
+        abort_unless($mode === 'invite' || MailboxConnection::available(), 409, 'Shared mailboxes are unavailable until the database is updated.');
+        if ($mode === 'new') {
+            return OperatorMailboxController::begin($request, ['target' => 'new', 'name' => $input['name']]);
+        }
+        if ($mode === 'saved') {
+            return app(OperatorMailboxController::class)->useSaved($request, $input['name'], (int) $input['source_mailbox']);
+        }
         $invite = TestInvitation::issue('manual', true, $input['name']);
 
         return new RedirectResponse(route('operator.links', ['id' => $invite['id']], false), 303);
@@ -273,14 +306,24 @@ final class OperatorController
         $retryScope = \App\Support\MigrationRetry::scope($id);
         if ($retryScope !== null) {
             abort_unless(SourceConnection::matchesScope($connection, $retryScope), 409, 'Reconnect the original source mailbox.');
+            $draft = MailboxConnection::find($connection->destination_draft_id ?? null);
             $account = ($retryScope['managed_destination'] ?? false)
-                ? $this->savedDestinations()->first(fn ($candidate) => $candidate->host === $retryScope['destination_host'] && $candidate->login === $retryScope['destination'])
+                ? $this->savedDestinations()->first(fn ($candidate) => ! $candidate->reconnect && MailboxConnection::matchesDestination($candidate, $retryScope))
                 : null;
+            $destination = $retryScope['destination'];
+            if ($retryScope['managed_destination'] ?? false) {
+                $destination = match (true) {
+                    MailboxConnection::destinationUsable($draft)
+                        && MailboxConnection::matchesDestination($draft, $retryScope) => 'connected:'.$draft->id,
+                    $account !== null => 'saved:'.$account->id,
+                    ($retryScope['destination_provider'] ?? 'imap') === 'imap' => 'new',
+                    default => throw \Illuminate\Validation\ValidationException::withMessages(['destination' => 'Reconnect the original destination mailbox to resume.']),
+                };
+            }
             $request->merge([
-                'folders' => $retryScope['folders'],
-                'destination' => ($retryScope['managed_destination'] ?? false) ? ($account ? 'saved:'.$account->id : 'new') : $retryScope['destination'],
+                'folders' => $retryScope['folders'], 'destination' => $destination,
                 'host' => $retryScope['destination_host'], 'login' => $retryScope['destination'],
-                'save_destination' => false,
+                'security' => $retryScope['destination_security'] ?? 'tls', 'save_destination' => false,
                 'date_from' => $retryScope['date_from'] ?? null,
                 'date_through' => $retryScope['date_through'] ?? null,
                 'folder_mapping' => implode("\n", array_map(fn ($source, $target) => $source.'='.$target,
@@ -294,9 +337,11 @@ final class OperatorController
         $destinations = TestJobScope::destinations();
         $saved = $this->savedDestinations()->keyBy(fn (object $account): string => 'saved:'.$account->id);
         $adding = $request->input('destination') === 'new';
-        $destinationRules = $adding ? MigrationDestination::rules() : [];
+        $draft = MailboxConnection::find($connection->destination_draft_id ?? null);
+        $connected = $draft === null ? [] : ['connected:'.$draft->id => $draft];
+        $destinationRules = $adding ? MigrationDestination::rules() + ['security' => ['sometimes', Rule::in(['tls', 'starttls'])]] : [];
         $input = $request->validate([
-            'destination' => ['required', 'string', Rule::in(['new', ...array_keys($destinations), ...$saved->keys()->all()])],
+            'destination' => ['required', 'string', Rule::in(['new', ...array_keys($destinations), ...$saved->keys()->all(), ...array_keys($connected)])],
             'save_destination' => ['sometimes', 'boolean'],
             'folders' => ['required', 'array', 'list', 'min:1', 'max:'.SourceFolders::MAX_SELECTION],
             'folders.*' => ['bail', 'required', 'string', 'distinct:strict', function ($attribute, string $value, $fail) use ($selectable): void {
@@ -315,14 +360,24 @@ final class OperatorController
             CopyControls::fromInput($input, $input['folders'], ($connection->source_provider ?? 'google') === 'google'),
             fn ($value) => $value !== null && $value !== [] && $value !== 'folders',
         );
-        $account = $saved->get($input['destination']);
+        $account = $connected[$input['destination']] ?? $saved->get($input['destination']);
+        if ($account !== null && ($account->reconnect ?? false)) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['destination' => 'Reconnect this mailbox in Mailboxes before using it.']);
+        }
         $managed = $adding || $account !== null;
+        $security = $adding ? ($input['security'] ?? 'tls') : ($account->security ?? 'tls');
         $scope = SourceConnection::scope($connection) + [
             'destination' => $adding ? $input['login'] : ($account->login ?? $input['destination']),
             'destination_host' => $adding ? strtolower($input['host']) : ($account->host ?? $destinations[$input['destination']]),
             'folders' => $input['folders'],
             ...$controls,
         ];
+        $destinationProvider = $account->provider ?? 'imap';
+        if ($account !== null && $destinationProvider !== 'imap') {
+            $scope += MailboxConnection::destinationScope($account);
+        } elseif ($security === 'starttls') {
+            $scope += ['destination_port' => 143, 'destination_security' => 'starttls'];
+        }
         if ($retryScope !== null) {
             $scope += array_intersect_key($retryScope, array_flip(['folder_tree', 'resolved_folder_plan']));
         } elseif (isset($input['folder_overrides']) || isset($input['destination_root'])) {
@@ -332,26 +387,54 @@ final class OperatorController
             $scope['folder_tree'] = \App\Support\FolderPlan::fromEditor($input['destination_root'] ?? null,
                 $input['folder_overrides'] ?? '[]', $input['folders']);
         }
-        if (($scope['source_host'] ?? null) === $scope['destination_host']
-            && (SourceConnection::isImap($connection) ? $scope['destination'] === $scope['source']
-                : SourceMailbox::matches($scope['source'], $scope['destination']))) {
+        if (strcasecmp($scope['source_host'] ?? 'imap.gmail.com', $scope['destination_host']) === 0
+            && ($scope['source'] === $scope['destination']
+                || ((! SourceConnection::isImap($connection) || $destinationProvider !== 'imap')
+                    && SourceMailbox::matches($scope['source'], $scope['destination'])))) {
             throw \Illuminate\Validation\ValidationException::withMessages(['destination' => 'Choose a different destination mailbox. The source and destination are the same account.']);
         }
-        $encrypted = null;
+        $vmOverride = ! $managed && $draft !== null && MailboxConnection::matchesDestination($draft, $scope);
+        $encrypted = $vmOverride ? $draft->encrypted_password : null;
+        $oauth = null;
         if ($managed) {
             $scope['managed_destination'] = true;
-            $encrypted = $adding ? Crypt::encryptString($input['password'])
-                : DB::table('saved_destinations')->where('id', $account->id)->value('encrypted_password');
-            abort_if($encrypted === null, 409, 'This saved destination is unavailable.');
+            if ($destinationProvider !== 'imap') {
+                $oauth = $account->connection_id ?? $account->id;
+                try {
+                    $credential = MailboxConnection::fresh($oauth);
+                    abort_unless(MailboxConnection::matchesDestination($credential, $scope), 409, 'The destination connection changed.');
+                } catch (TokenRefreshFailure $error) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['destination' => $error->permanent
+                        ? 'Reconnect the destination mailbox before continuing.' : 'Could not check the destination connection. Try again shortly.']);
+                }
+            } else {
+                $savedPassword = null;
+                if (! $adding && ! isset($account->encrypted_password)) {
+                    $savedAccount = DB::table('saved_destinations')->where('id', $account->id)
+                        ->where('host', $account->host)->where('login', $account->login);
+                    if (MailboxConnection::available()) {
+                        $savedAccount->where('provider', 'imap')->where('security', $account->security);
+                    }
+                    $savedPassword = $savedAccount->value('encrypted_password');
+                }
+                $encrypted = $adding ? Crypt::encryptString($input['password']) : ($account->encrypted_password ?? $savedPassword);
+                abort_if($encrypted === null, 409, 'This saved mailbox is unavailable.');
+            }
         }
         $save = $adding && ($input['save_destination'] ?? false);
+        $draftId = $vmOverride || isset($connected[$input['destination']]) ? $draft->id : null;
         $preflight = isset($scope['folder_tree']) || (bool) config('migrator.preflight_required', true);
-        DB::transaction(function () use ($id, $connection, $scope, $encrypted, $save, $preflight): void {
+        DB::transaction(function () use ($id, $connection, $scope, $encrypted, $save, $preflight, $oauth, $security, $draftId): void {
             $now = now();
-            $updated = $this->readyToStart($id, $now)
+            $eligible = $this->readyToStart($id, $now)
                 ->where('google_token', $connection->google_token)->where('imap_password', $connection->imap_password)->where('google_connection_id', $connection->google_connection_id)
-                ->where('source_folders', $connection->source_folders)
-                ->update([
+                ->where('source_folders', $connection->source_folders);
+            $destinationValues = [];
+            if (MailboxConnection::available()) {
+                $eligible->where('destination_draft_id', $connection->destination_draft_id);
+                $destinationValues = ['destination_mailbox_id' => $oauth, 'destination_draft_id' => $draftId];
+            }
+            $updated = $eligible->update($destinationValues + [
                     'test_job_scope' => json_encode($scope, JSON_THROW_ON_ERROR),
                     'destination_password' => $encrypted,
                     'status' => $preflight ? 'preflight_requested' : 'test_requested',
@@ -361,7 +444,10 @@ final class OperatorController
                 ]);
             abort_unless($updated === 1, 409, 'This request needs a fresh source connection or has already started.');
             if ($save) {
-                MigrationDestination::save($scope['destination_host'], $scope['destination'], $encrypted);
+                MailboxConnection::save((object) [
+                    'host' => $scope['destination_host'], 'login' => $scope['destination'],
+                    'provider' => 'imap', 'security' => $security, 'encrypted_password' => $encrypted,
+                ]);
             }
         });
         $request->session()->flash('operator_notice', $preflight ? 'Preflight queued. No messages will be copied until you review the results and approve the migration.' : ($retryScope !== null ? 'Migration queued to resume with the original destination and folders.' : 'Migration queued. The worker will pick it up shortly.'));
@@ -431,6 +517,40 @@ final class OperatorController
         return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
     }
 
+    public function verifyOnly(Request $request, string $id): RedirectResponse
+    {
+        $this->authorize($request);
+        abort_unless(config('migrator.start_policy') === 'manual', 409);
+        $job = DB::table('migration_requests')->where('id', $id)->first();
+        $scope = $job === null ? null : MigrationVerification::eligible($job);
+        abort_unless($scope !== null && SourceConnection::usable($job), 409, 'This migration is not ready for verification.');
+        $destination = MigrationVerification::destination($job, $scope);
+        $oauth = ($scope['destination_provider'] ?? 'imap') !== 'imap';
+        $password = $destination->encrypted_password ?? null;
+        if ($oauth && $destination === null) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['verification' => 'Reconnect the original destination mailbox to verify it.']);
+        }
+        if (($scope['managed_destination'] ?? false) && ! $oauth && $password === null) {
+            $input = $request->validate(['password' => MigrationDestination::rules()['password']]);
+            $password = Crypt::encryptString($input['password']);
+        }
+        $eligible = DB::table('migration_requests')->where('id', $id)->where('status', $job->status)
+            ->where('active_attempt_id', $job->active_attempt_id)->where('test_job_scope', $job->test_job_scope)
+            ->where('google_connection_id', $job->google_connection_id)->whereNull('archived_at')->where('expires_at', '>', now());
+        $credentials = ['destination_password' => $password];
+        if (MailboxConnection::available()) {
+            $eligible->where('destination_draft_id', $job->destination_draft_id);
+            $credentials['destination_mailbox_id'] = $oauth ? $destination->id : null;
+        }
+        abort_unless($eligible->update($credentials + [
+            'test_job_scope' => json_encode($scope, JSON_THROW_ON_ERROR),
+            'status' => 'verify_requested', 'approved_preflight_id' => null, 'queued_at' => now(), 'updated_at' => now(),
+        ]) === 1, 409, 'The migration changed. Reopen its details to verify.');
+        $request->session()->flash('operator_notice', 'Read-only verification queued for the original mailboxes and folders.');
+
+        return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
+    }
+
     public function retryWithConnection(Request $request, string $id): RedirectResponse
     {
         $this->authorize($request);
@@ -439,13 +559,16 @@ final class OperatorController
             ->where('start_policy', 'manual')->whereNull('archived_at')->whereIn('status', ['test_failed', 'preflight_failed'])
             ->where('expires_at', '>', now())->first();
         abort_unless($job !== null, 409, 'This migration has changed. Reopen its details before retrying.');
-        abort_unless(SourceConnection::usable($job), 409, 'Ask the recipient to reconnect '.SourceConnection::label($job).' before retrying.');
+        abort_unless(SourceConnection::usable($job), 409, ($job->operator_source ?? false)
+            ? 'Reconnect the source mailbox before retrying.' : 'Ask the recipient to reconnect '.SourceConnection::label($job).' before retrying.');
         try {
             $connection = app(SourceConnection::class)->fresh($id);
         } catch (TokenRefreshFailure $error) {
             $request->session()->flash('operator_notice', $error->permanent
-                ? 'The saved '.SourceConnection::label($job).' connection is no longer valid. Ask the recipient to reopen their invitation and reconnect.'
-                : SourceConnection::label($job).' could not be reached. Try again shortly; the recipient does not need to reconnect.');
+                ? 'The saved '.SourceConnection::label($job).' connection is no longer valid.'
+                    .(($job->operator_source ?? false) ? ' Reconnect the source mailbox.' : ' Ask the recipient to reopen their invitation and reconnect.')
+                : SourceConnection::label($job).' could not be reached. Try again shortly'
+                    .(($job->operator_source ?? false) ? '.' : '; the recipient does not need to reconnect.'));
             return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
         }
         $updated = DB::table('migration_requests')->where('id', $id)->where('status', $job->status)
@@ -467,10 +590,13 @@ final class OperatorController
         abort_unless(\App\Support\SupportedSourceProviders::labels() !== [] && config('migrator.start_policy') === 'manual', 409);
 
         $now = now();
-        $updated = DB::table('migration_requests')->where('id', $id)
+        $eligible = DB::table('migration_requests')->where('id', $id)
             ->where('google_oauth', true)->where('start_policy', 'manual')->whereNull('archived_at')
-            ->whereIn('status', ['test_failed', 'preflight_failed', 'cancelled'])->where('expires_at', '>', $now)
-            ->update(SourceConnection::clear() + [
+            ->whereIn('status', ['test_failed', 'preflight_failed', 'cancelled'])->where('expires_at', '>', $now);
+        if (MailboxConnection::available()) {
+            $eligible->where('operator_source', false);
+        }
+        $updated = $eligible->update(SourceConnection::clear() + [
                 'google_connection_id' => null,
                 'status' => 'awaiting_authorization',
                 'authorized_at' => null,
@@ -539,9 +665,14 @@ final class OperatorController
         return $folders;
     }
 
+    private function operatorSourceColumns(): array
+    {
+        return MailboxConnection::available() ? ['operator_source', 'source_mailbox_id'] : [DB::raw('0 AS operator_source')];
+    }
+
     private function savedDestinations(): \Illuminate\Support\Collection
     {
-        return DB::table('saved_destinations')->orderBy('host')->orderBy('login')->get(['id', 'host', 'login']);
+        return MailboxConnection::saved();
     }
 
     private function authorize(Request $request): void

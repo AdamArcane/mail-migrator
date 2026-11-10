@@ -130,7 +130,7 @@ def main():
         return 2
     if run.parent != pathlib.Path(os.environ.get('ARCANE_WORKER_ROOT', str(pathlib.Path(__file__).resolve().parents[1] / 'storage/framework/worker'))).resolve() or not re.fullmatch(r'relay\.[a-zA-Z0-9]{8}', run.name):
         return 2
-    if name != 'arcane-imap-test-' + run.name.split('.')[-1] or phase not in ('login', 'preview', 'copy', 'rerun') or not command:
+    if name != 'arcane-imap-test-' + run.name.split('.')[-1] or phase not in ('login', 'preview', 'copy', 'rerun', 'verify') or not command:
         return 2
     root = pathlib.Path(__file__).resolve().parents[1]
     parent = os.getppid()
@@ -154,6 +154,8 @@ def main():
         limits = json.loads((run / 'attempt.json').read_text())
         if limits.get('kind') == 'preflight' and phase not in ('login', 'preview'):
             raise PhaseFailure('interrupted')
+        if (limits.get('kind') == 'verify') != (phase == 'verify') or (phase == 'verify' and command[-1] != '--dry'):
+            raise PhaseFailure('verification_check_failed')
         hard_deadline = limits['hard_deadline']
         remaining = hard_deadline - time.time()
         if remaining <= 0:
@@ -166,20 +168,25 @@ def main():
             heartbeat.touch()
             if artisan('heartbeat', '--phase=' + phase).returncode != 0:
                 raise PhaseFailure('interrupted')
-            if limits['renewable']:
+            for enabled, action, directory in (
+                (limits['renewable'], 'renew-token', 'source-credentials'),
+                (limits.get('destination_renewable', False), 'renew-destination', 'destination-credentials'),
+            ):
+                if not enabled:
+                    continue
                 for retry in range(3):
-                    renewed = artisan('renew-token')
+                    renewed = artisan(action)
                     if renewed.returncode == 0:
                         lines = renewed.stdout.splitlines()
                         if len(lines) != 2 or not lines[1].isdigit():
                             raise PhaseFailure('authorization_failed')
-                        rotate_access_token(run / 'source-credentials', lines[0], int(lines[1]))
+                        rotate_access_token(run / directory, lines[0], int(lines[1]))
                         break
                     if retry == 2:
                         raise PhaseFailure('authorization_failed')
                     time.sleep(2)
 
-        track_folders = (phase == 'preview' and limits.get('kind') == 'preflight') or phase in ('copy', 'rerun')
+        track_folders = (phase == 'preview' and limits.get('kind') == 'preflight') or phase in ('copy', 'rerun', 'verify')
         reader = ProgressReader(run / (phase + '.log'), phase, limits.get('folders', []) if track_folders else [])
         last_reported = None
         last_folder = None

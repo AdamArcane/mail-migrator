@@ -21,8 +21,19 @@ final class SourceConnection
             default => self::isCustomOAuth($job) ? 'OAuth' : 'Google',
         };
     }
-    public static function canRefresh(object $job): bool { return ! self::isImap($job) && GoogleCredentials::canRefresh($job); }
-    public static function clear(): array { return GoogleCredentials::clear() + ['imap_password' => null, 'imap_state_hash' => null]; }
+    public static function canRefresh(object $job): bool
+    {
+        if (isset($job->source_mailbox_id)) {
+            $mailbox = MailboxConnection::find($job->source_mailbox_id);
+            return $mailbox !== null && GoogleCredentials::canRefresh($mailbox);
+        }
+        return ! self::isImap($job) && GoogleCredentials::canRefresh($job);
+    }
+    public static function clear(): array
+    {
+        return GoogleCredentials::clear() + ['imap_password' => null, 'imap_state_hash' => null]
+            + (MailboxConnection::available() ? ['source_mailbox_id' => null] : []);
+    }
 
     public static function matches(object $job, ?string $identity = null): bool
     {
@@ -38,6 +49,9 @@ final class SourceConnection
 
     public static function usable(object $job): bool
     {
+        if (isset($job->source_mailbox_id)) {
+            return self::matches($job) && MailboxConnection::oauthUsable(MailboxConnection::find($job->source_mailbox_id));
+        }
         return self::isImap($job)
             ? self::matches($job) && (bool) ($job->imap_has_password ?? ! empty($job->imap_password))
             : GoogleCredentials::usable($job);
@@ -45,19 +59,52 @@ final class SourceConnection
 
     public static function whereUsable(Builder $query): Builder
     {
-        return $query->where(fn ($source) => $source
-            ->where(fn ($imap) => $imap->where('source_provider', 'imap')->whereNotNull('imap_password')
+        return $query->where(function (Builder $source): void {
+            $source->where(fn ($imap) => $imap->where('source_provider', 'imap')->whereNotNull('imap_password')
                 ->whereNotNull('google_connection_id')->whereColumn('imap_login', 'google_authorized_email')->whereColumn('imap_login', 'expected_source_email'))
-            ->orWhere(fn ($google) => GoogleCredentials::whereUsable($google->where(fn ($provider) => $provider->whereIn('source_provider', ['google', 'microsoft'])->orWhere('source_provider', 'like', 'oauth-%')))));
+                ->orWhere(fn ($google) => GoogleCredentials::whereUsable($google->where(fn ($provider) =>
+                    $provider->whereIn('source_provider', ['google', 'microsoft'])->orWhere('source_provider', 'like', 'oauth-%'))));
+            if (MailboxConnection::available()) {
+                $source->orWhereExists(fn ($mailbox) => GoogleCredentials::whereUsable($mailbox->selectRaw('1')->from('mailbox_connections')
+                    ->whereColumn('mailbox_connections.id', 'migration_requests.source_mailbox_id')));
+            }
+        });
     }
 
     public function fresh(string $id, ?string $attempt = null): object
     {
         $job = DB::table('migration_requests')->where('id', $id)->first();
+        if (isset($job->source_mailbox_id)) {
+            $query = DB::table('migration_requests')->where('id', $id)->whereNull('archived_at')
+                ->where('source_mailbox_id', $job->source_mailbox_id)->where('google_connection_id', $job->google_connection_id)
+                ->where('expires_at', '>', now())->where('start_policy', 'manual')->where('google_oauth', true);
+            if (! $job->operator_source) throw new TokenRefreshFailure(true, 'Mailbox');
+            if ($attempt === null) {
+                $query->whereIn('status', ['awaiting_start', 'test_requested', 'verify_requested', 'preflight_requested', 'preflight_ready', 'test_failed', 'preflight_failed']);
+            } elseif (! MigrationAttempt::live($attempt, $id)->exists()) {
+                throw new TokenRefreshFailure(true, 'Mailbox');
+            } else {
+                $query->where('active_attempt_id', $attempt)->whereIn('status', ['preflight_running', 'test_running', 'verify_running']);
+            }
+            if (! self::matches($job) || ! $query->exists()) {
+                throw new TokenRefreshFailure(true, 'Mailbox');
+            }
+            $mailbox = MailboxConnection::fresh($job->source_mailbox_id);
+            if ($mailbox->provider !== $job->source_provider || $mailbox->login !== $job->google_authorized_email
+                || $mailbox->subject !== $job->oauth_subject) {
+                throw new TokenRefreshFailure(true, 'Mailbox');
+            }
+            if ($job->google_token !== $mailbox->google_token) {
+                $query->where('google_token', $job->google_token)->update([
+                    'google_token' => $mailbox->google_token, 'google_token_expires_at' => $mailbox->google_token_expires_at,
+                ]);
+            }
+            return $query->first() ?? throw new TokenRefreshFailure(true, 'Mailbox');
+        }
         if ($job === null || ! self::isImap($job)) return app(GoogleCredentials::class)->fresh($id, $attempt);
         if (! $job->google_oauth || $job->start_policy !== 'manual' || ! \Illuminate\Support\Carbon::parse($job->expires_at)->isFuture()
             || ! self::usable($job) || $job->google_connection_id === null
-            || ($attempt === null && ! in_array($job->status, ['awaiting_start', 'test_requested', 'preflight_requested', 'preflight_ready', 'test_failed', 'preflight_failed'], true))
+            || ($attempt === null && ! in_array($job->status, ['awaiting_start', 'test_requested', 'verify_requested', 'preflight_requested', 'preflight_ready', 'test_failed', 'preflight_failed'], true))
             || ($attempt !== null && ! MigrationAttempt::live($attempt, $id)->exists())) {
             throw new TokenRefreshFailure(true, 'IMAP');
         }
@@ -66,6 +113,7 @@ final class SourceConnection
 
     public static function afterFailure(?object $job): array
     {
+        if (isset($job->source_mailbox_id)) return GoogleCredentials::clear();
         if ($job === null || ! self::isImap($job)) return GoogleCredentials::afterFailure($job) + ['imap_password' => null, 'imap_state_hash' => null];
         return self::usable($job) && $job->google_connection_id !== null && \Illuminate\Support\Carbon::parse($job->expires_at)->isFuture()
             ? GoogleCredentials::clear() + ['imap_state_hash' => null] : self::clear();
@@ -74,6 +122,9 @@ final class SourceConnection
     public static function purgeExpired(): void
     {
         GoogleCredentials::purgeExpired();
+        if (MailboxConnection::available()) {
+            MailboxConnection::purge();
+        }
         DB::table('migration_requests')->where('expires_at', '<=', now())->update(['imap_password' => null, 'imap_state_hash' => null]);
     }
 

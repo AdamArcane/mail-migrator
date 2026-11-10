@@ -6,8 +6,8 @@ use Illuminate\Support\Facades\DB;
 
 final class MigrationCancellation
 {
-    public const QUEUED = ['preflight_requested', 'preflight_ready', 'test_requested', 'paused'];
-    public const RUNNING = ['preflight_running', 'test_running'];
+    public const QUEUED = ['preflight_requested', 'preflight_ready', 'test_requested', 'verify_requested', 'paused'];
+    public const RUNNING = ['preflight_running', 'test_running', 'verify_running'];
 
     public static function request(string $id): bool
     {

@@ -1,35 +1,42 @@
 @extends('operator-layout')
-@section('title', 'Destinations')
+@section('title', 'Mailboxes')
 @section('body-class', 'operator-ui')
 @section('content')
 <div class="operator-flow">
     <div class="page-heading">
-        <div>
-            <h1>Destinations</h1>
-            <p>Save IMAP servers and accounts for reuse in migration setup.</p>
-        </div>
+        <div><h1>Mailboxes</h1><p>Reuse saved accounts as migration sources or destinations.</p></div>
+        @if ($mailboxesAvailable)
+            <a class="button" href="{{ route('operator.mailbox.saved', absolute: false) }}">Add a mailbox</a>
+        @endif
     </div>
     @if (session('operator_notice'))
         <p class="notice notice-success" role="status">{{ session('operator_notice') }}</p>
     @endif
-    <section class="operator-card form-card" aria-labelledby="destinations-heading">
-        <h2 id="destinations-heading">Saved destinations</h2>
+    <section class="operator-card form-card" aria-labelledby="mailboxes-heading">
+        <h2 id="mailboxes-heading">Saved mailboxes</h2>
         @if ($saved->isEmpty())
-            <p>No destinations saved yet.</p>
+            <p>No mailboxes saved yet.</p>
         @else
             <ul>
                 @foreach ($saved as $account)
-                    <li><strong>{{ $account->login }}</strong> · {{ $account->host }}</li>
+                    <li>
+                        <strong>{{ $account->login }}</strong> · {{ $account->host }} · {{ $account->provider === 'imap' ? strtoupper($account->security) : $account->label }}
+                        @if ($account->reconnect) <strong>Reconnect required</strong> @endif
+                        @if ($mailboxesAvailable)
+                            <a href="{{ route('operator.mailbox.saved', ['id' => $account->id], false) }}">{{ $account->reconnect ? 'Reconnect' : 'Update connection' }}</a>
+                        @endif
+                    </li>
                 @endforeach
             </ul>
         @endif
-        <h2 id="add-destination-heading">Add a destination</h2>
-        <p class="field-hint">Saving an existing server and account updates its password for future migrations.</p>
-        <form method="post" aria-labelledby="add-destination-heading" action="{{ route('operator.destinations.save', absolute: false) }}">
-            @csrf
-            @include('destination-fields', ['required' => true])
-            <div class="form-actions"><button type="submit">Save destination</button></div>
-        </form>
+        @unless ($mailboxesAvailable)
+            <h2>Add a destination</h2>
+            <form method="post" action="{{ route('operator.destinations.save', absolute: false) }}">
+                @csrf
+                @include('destination-fields', ['required' => true])
+                <div class="form-actions"><button type="submit">Save destination</button></div>
+            </form>
+        @endunless
     </section>
 </div>
 @endsection

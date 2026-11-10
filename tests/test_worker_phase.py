@@ -1,10 +1,13 @@
 import importlib.util
+import json
+import os
 import pathlib
 import stat
 import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('worker_phase', pathlib.Path(__file__).parents[1] / 'worker/run-phase.py')
 phase = importlib.util.module_from_spec(spec)
@@ -12,6 +15,20 @@ spec.loader.exec_module(phase)
 
 
 class WorkerPhaseTest(unittest.TestCase):
+    def test_verification_attempt_refuses_copy_phases_and_requires_dry_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = pathlib.Path(directory) / 'relay.1234abcd'
+            run.mkdir()
+            (run / 'attempt.json').write_text(json.dumps({'kind': 'verify'}))
+            request_id = '00000000-0000-4000-8000-000000000001'
+            for phase_name, flag in [('copy', '--dry'), ('rerun', '--dry'), ('verify', '--nodry')]:
+                with self.subTest(phase_name=phase_name, flag=flag), patch.dict(os.environ, {'ARCANE_WORKER_ROOT': directory}):
+                    args = [str(spec.origin), request_id, request_id, 'arcane-imap-test-1234abcd', str(run), phase_name, 'test', flag]
+                    with patch.object(sys, 'argv', args), patch.object(phase, 'supervise') as supervise, patch.object(phase.subprocess, 'run'):
+                        self.assertEqual(phase.main(), 1)
+                        supervise.assert_not_called()
+                    self.assertEqual((run / 'failure-reason').read_text(), 'verification_check_failed')
+
     def test_rotation_updates_directory_visible_file_and_keeps_private_permissions(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)

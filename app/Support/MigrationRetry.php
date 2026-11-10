@@ -8,8 +8,12 @@ final class MigrationRetry
 {
     public static function scope(string $id): ?array
     {
-        $attempt = DB::table('migration_attempts')->where('request_id', $id)
-            ->where('kind', 'copy')->whereNotNull('scope')->orderByDesc('started_at')->orderByDesc('id')->first(['scope']);
-        return $attempt === null ? null : TestJobScope::decode($attempt->scope);
+        return TestJobScope::decode(self::attempt($id)?->scope);
+    }
+
+    public static function attempt(string $id): ?object
+    {
+        return DB::table('migration_attempts')->where('request_id', $id)
+            ->where('kind', 'copy')->whereNotNull('scope')->orderByDesc('started_at')->orderByDesc('id')->first();
     }
 }

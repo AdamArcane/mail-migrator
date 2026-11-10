@@ -25,3 +25,18 @@ run_transfer_phases() {
     run_phase copy
     run_phase rerun
 }
+
+run_verification() {
+    local missing
+    failure=verification_check_failed
+    if [[ "$use_folder_plan" == true ]]; then
+        python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["resolved_folder_plan"]))' \
+            < "$run/attempt.json" > "$run/folder-plan.json" || return 1
+        apply_folder_plan || return 1
+    fi
+    run_phase verify --dry || return 1
+    missing=$(sed -nE 's/^Messages transferred +: 0[[:space:]]+\(could be ([0-9]{1,9}) without --dry mode\)[[:space:]]*$/\1/p' "$run/verify.log")
+    [[ "$missing" =~ ^[0-9]{1,9}$ ]] || return 1
+    artisan verify-finished --missing="$missing" </dev/null || return 1
+    claimed=false
+}

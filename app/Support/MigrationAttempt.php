@@ -37,7 +37,8 @@ final class MigrationAttempt
                 ->where('migration_requests.id', $requestId)->whereNull('migration_requests.archived_at')->where('active_attempt_id', $id)
                 ->where(fn ($mode) => $mode
                     ->where(fn ($copy) => $copy->where('migration_requests.status', 'test_running')->where('migration_attempts.kind', 'copy'))
-                    ->orWhere(fn ($check) => $check->where('migration_requests.status', 'preflight_running')->where('migration_attempts.kind', 'preflight')))->where('expires_at', '>', now())
+                    ->orWhere(fn ($check) => $check->where('migration_requests.status', 'preflight_running')->where('migration_attempts.kind', 'preflight'))
+                    ->orWhere(fn ($verify) => $verify->where('migration_requests.status', 'verify_running')->where('migration_attempts.kind', 'verify')))->where('expires_at', '>', now())
                 ->where(fn ($source) => $source->where('google_oauth', false)->orWhereColumn('expected_source_email', 'google_authorized_email'))
                 ->where(fn ($connection) => $connection
                     ->whereColumn('google_connection_id', 'migration_attempts.connection_id')
@@ -67,7 +68,7 @@ final class MigrationAttempt
             foreach ($attempts as $attempt) {
                 $job = DB::table('migration_requests')->where('id', $attempt->request_id)->where('active_attempt_id', $attempt->id)->first();
                 DB::table('migration_requests')->where('id', $attempt->request_id)
-                    ->where('active_attempt_id', $attempt->id)->whereIn('status', ['test_running', 'preflight_running'])->update(SourceConnection::afterFailure($job) + [
+                    ->where('active_attempt_id', $attempt->id)->whereIn('status', ['test_running', 'preflight_running', 'verify_running'])->update(SourceConnection::afterFailure($job) + [
                         'status' => $attempt->kind === 'preflight' ? 'preflight_failed' : 'test_failed', 'test_failure_reason' => 'interrupted',
                         'google_token' => null, 'google_token_expires_at' => null,
                         'destination_password' => null, 'updated_at' => now(),
