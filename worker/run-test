@@ -134,6 +134,7 @@ name="arcane-imap-test-${run##*.}"
 pids=()
 claimed=false
 failure=interrupted
+transfer_diagnostic=()
 artisan() {
     bash bin/console migrator:imap-test "$request_id" "$@" --attempt="$attempt_id"
 }
@@ -227,18 +228,22 @@ run_phase() {
         "${folder_args[@]}" --noautomap --noexpunge1 --noexpunge2 --noresyncflags \
         --nolog --noreleasecheck --nosslcheck --exitwhenover "$max_bytes" \
         "$@" </dev/null 9>&- >"$logfile" 2>&1 || rc=$?
-    if [[ -f "$run/failure-reason" ]]; then failure=$(cat "$run/failure-reason"); fi
     printf '%s exit: %s\n' "$phase" "$rc"
     if ((rc != 0)); then
-        if ((rc == 118)); then failure=transfer_limit; fi
-        grep -Eo 'EXIT_[A-Z0-9_]+|Unknown option|certificate verify failed|Connection refused|unable to open|AUTHENTICATIONFAILED' "$logfile" | sort -u || true
+        if [[ -f "$run/failure-reason" ]]; then
+            failure=$(cat "$run/failure-reason")
+        else
+            transfer_diagnostic=(--phase="$phase" --transfer-exit="$rc")
+        fi
         return "$rc"
     fi
     if [[ "$phase" != login ]]; then
-        grep -E '^(Folders synced +: [0-9]+/[0-9]+ synced|Messages (transferred|skipped|deleted on host[12]|found duplicate on host[12]|found in host[12] not in host[12]) +: [0-9]+|Final difference host2 - host1 +: [-0-9]+ messages)' "$logfile"
+        grep -E '^(Folders synced +: [0-9]+/[0-9]+ synced|Messages (transferred|skipped|deleted on host[12]|found duplicate on host[12]|found in host[12] not in host[12]) +: [0-9]+|Final difference host2 - host1 +: [-0-9]+ messages)' "$logfile" || true
         if ! grep -Eq "^Folders synced +: ${selected_folder_count}/${selected_folder_count} synced" "$logfile"; then
             if [[ "$phase" == preview ]] && grep -Eq '^Folders synced +: [0-9]+/[0-9]+ synced' "$logfile"; then
                 failure=folder_missing
+            else
+                failure=incomplete_folder_sync
             fi
             return 1
         fi

@@ -11,10 +11,26 @@ import tempfile
 import time
 
 
+# Matches the worker command's temporary SQLite contention status.
+TEMPORARY_DATABASE_FAILURE = 75
+
+
 class PhaseFailure(Exception):
     def __init__(self, reason):
         self.reason = reason
         super().__init__('Worker phase stopped.')
+
+
+def require_active_attempt(artisan, action, *options):
+    for retry in range(3):
+        result = artisan(action, *options)
+        if result.returncode == 0:
+            return
+        if result.returncode != TEMPORARY_DATABASE_FAILURE:
+            raise PhaseFailure('interrupted')
+        if retry < 2:
+            time.sleep(.25 * (retry + 1))
+    raise PhaseFailure('worker_database_busy')
 
 
 def rotate_access_token(directory, token, expires):
@@ -107,7 +123,6 @@ def supervise(command, maintain, timeout, interval=30, parent_alive=lambda: True
                 process.wait(timeout=min(1, max(.01, deadline - time.monotonic()), max(.01, next_pulse - time.monotonic())))
             except subprocess.TimeoutExpired:
                 pass
-        observe()
         return process.returncode
     finally:
         if process.poll() is None:
@@ -138,12 +153,12 @@ def main():
 
     hard_deadline = float("inf")
 
-    def artisan(action, *options):
+    def artisan(action, *options, timeout=40):
         remaining = hard_deadline - time.time()
         if remaining <= 0:
             raise PhaseFailure("time_limit")
         return subprocess.run(prefix + [action, '--attempt=' + attempt_id, *options],
-                              cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=max(.01, min(40, remaining)))
+                              cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=max(.01, min(timeout, remaining)))
 
     def stop_signal(signum, frame):
         raise PhaseFailure('interrupted')
@@ -166,8 +181,7 @@ def main():
             heartbeat = pathlib.Path(os.environ.get('LARAVEL_STORAGE_PATH', str(root / 'storage'))) / 'framework/runtime/queue.heartbeat'
             heartbeat.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             heartbeat.touch()
-            if artisan('heartbeat', '--phase=' + phase).returncode != 0:
-                raise PhaseFailure('interrupted')
+            require_active_attempt(artisan, 'heartbeat', '--phase=' + phase)
             for enabled, action, directory in (
                 (limits['renewable'], 'renew-token', 'source-credentials'),
                 (limits.get('destination_renewable', False), 'renew-destination', 'destination-credentials'),
@@ -193,30 +207,35 @@ def main():
         next_report = 0
         next_control = 0
 
+        def publish_progress(action, *options):
+            try:
+                return artisan(action, *options, timeout=8).returncode == 0
+            except subprocess.TimeoutExpired:
+                return False
+
         def report_progress(force=False):
             nonlocal next_report, last_reported, next_control, last_folder
             if force or time.monotonic() >= next_control:
                 next_control = time.monotonic() + 5
-                if artisan('check').returncode != 0:
-                    raise PhaseFailure('interrupted')
+                require_active_attempt(artisan, 'check')
             if not force and time.monotonic() < next_report:
                 return
             next_report = time.monotonic() + 5
             progress = reader.read()
             if reader.folder is not None and reader.folder != last_folder:
                 index, slot = reader.folder
-                if artisan('folder-progress', f'--phase={phase}', f'--folder-index={index}', f'--folder-slot={slot}').returncode == 0:
+                if publish_progress('folder-progress', f'--phase={phase}', f'--folder-index={index}', f'--folder-slot={slot}'):
                     last_folder = reader.folder
             if progress is not None and progress != last_reported:
-                if artisan('progress', progress[0] + str(progress[1])).returncode != 0:
-                    raise PhaseFailure('interrupted')
-                last_reported = progress
+                if publish_progress('progress', progress[0] + str(progress[1])):
+                    last_reported = progress
 
         result = supervise(command, maintain, timeout, parent_alive=lambda: os.getppid() == parent,
                            timeout_reason='login_failed' if phase == 'login' and remaining > 180 else 'time_limit',
                            observe=report_progress)
-        report_progress(force=True)
-        return result if result >= 0 else 1
+        if result == 0:
+            report_progress(force=True)
+        return result if result >= 0 else 128 - result
     except Exception as error:
         reason = error.reason if isinstance(error, PhaseFailure) else 'interrupted'
         try:

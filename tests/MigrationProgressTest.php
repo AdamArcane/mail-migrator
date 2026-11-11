@@ -8,6 +8,7 @@ use App\Support\TestInvitation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 final class MigrationProgressTest extends TestCase
@@ -133,6 +134,26 @@ final class MigrationProgressTest extends TestCase
         $this->get('/embed/'.$job['token'])->assertOk()->assertSee('Migration needs review')->assertDontSee('configured transfer-size limit');
         $this->get('/operator/requests/'.$job['id'], $this->signInOperator())
             ->assertOk()->assertSee('configured transfer-size limit');
+    }
+
+    public function test_worker_records_classified_transfer_exit_and_logs_only_validated_diagnostics(): void
+    {
+        $job = $this->running();
+        $args = [
+            'id' => $job['id'], 'action' => 'failed', '--attempt' => $job['attempt'], '--reason' => 'copy_failed',
+        ];
+        $logger = Log::spy();
+        $logger->shouldReceive('channel')->once()->with('daily')->andReturnSelf();
+        $logger->shouldReceive('warning')->once()->with('IMAP transfer process exited unsuccessfully.', [
+            'attempt' => $job['attempt'], 'phase' => 'copy', 'exit_code' => 113, 'reason' => 'destination_quota',
+        ]);
+
+        $this->artisan('migrator:imap-test', $args + ['--phase' => 'copy', '--transfer-exit' => '256'])->assertExitCode(1);
+        $this->artisan('migrator:imap-test', $args + ['--phase' => 'invalid', '--transfer-exit' => '113'])->assertExitCode(1);
+        $this->artisan('migrator:imap-test', $args + ['--phase' => 'copy', '--transfer-exit' => '113'])->assertSuccessful();
+        $this->assertDatabaseHas('migration_attempts', ['id' => $job['attempt'], 'failure_reason' => 'destination_quota']);
+        $this->get('/operator/requests/'.$job['id'], $this->signInOperator())
+            ->assertOk()->assertSee('destination mailbox reported that its storage quota was exceeded');
     }
 
     public function test_reauthorization_and_requeue_hide_old_progress_but_preserve_history(): void

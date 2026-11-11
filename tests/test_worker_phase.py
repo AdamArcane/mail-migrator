@@ -3,6 +3,7 @@ import json
 import os
 import pathlib
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -15,6 +16,54 @@ spec.loader.exec_module(phase)
 
 
 class WorkerPhaseTest(unittest.TestCase):
+    def test_temporary_control_database_error_retries_only_the_command(self):
+        with patch.object(phase.time, 'sleep'):
+            for statuses, reason in (([75, 0], None), ([75, 1], 'interrupted'), ([75, 75, 75], 'worker_database_busy')):
+                calls = []
+                remaining = iter(statuses)
+
+                def artisan(*args):
+                    calls.append(args)
+                    return subprocess.CompletedProcess(args, next(remaining))
+
+                with self.subTest(statuses=statuses):
+                    if reason is None:
+                        phase.require_active_attempt(artisan, 'heartbeat', '--phase=copy')
+                    else:
+                        with self.assertRaises(phase.PhaseFailure) as error:
+                            phase.require_active_attempt(artisan, 'heartbeat', '--phase=copy')
+                        self.assertEqual(error.exception.reason, reason)
+                    self.assertEqual(calls, [('heartbeat', '--phase=copy')] * len(statuses))
+
+    def test_progress_contention_does_not_abort_copy_or_hide_transfer_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = pathlib.Path(directory) / 'relay.1234abcd'
+            run.mkdir()
+            (run / 'attempt.json').write_text(json.dumps({
+                'kind': 'copy', 'renewable': False, 'hard_deadline': time.time() + 60,
+            }))
+            (run / 'copy.log').touch()
+            request_id = '00000000-0000-4000-8000-000000000001'
+            calls = []
+
+            def artisan(command, **options):
+                action = command[4]
+                calls.append(action)
+                return subprocess.CompletedProcess(command, 75 if action == 'progress' else 0)
+
+            def supervise(command, maintain, timeout, *, observe, **options):
+                maintain()
+                observe()
+                return 102
+
+            args = [str(spec.origin), request_id, request_id, 'arcane-imap-test-1234abcd', str(run), 'copy', 'test']
+            with patch.dict(os.environ, {'ARCANE_WORKER_ROOT': directory, 'LARAVEL_STORAGE_PATH': directory}), \
+                 patch.object(sys, 'argv', args), patch.object(phase.subprocess, 'run', side_effect=artisan), \
+                 patch.object(phase, 'supervise', side_effect=supervise):
+                self.assertEqual(phase.main(), 102)
+            self.assertEqual(calls, ['heartbeat', 'check', 'progress'])
+            self.assertFalse((run / 'failure-reason').exists())
+
     def test_verification_attempt_refuses_copy_phases_and_requires_dry_mode(self):
         with tempfile.TemporaryDirectory() as directory:
             run = pathlib.Path(directory) / 'relay.1234abcd'

@@ -117,12 +117,27 @@ Artisan::command('migrator:revoke {id}', function (): int {
     return 0;
 })->purpose('Revoke a test invitation and status access');
 
-Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--rerun-copied=} {--reason=} {--scope-hash=} {--attempt=} {--phase=} {--total=} {--folder-plan} {--folder-index=} {--folder-slot=} {--missing=}', function (): int {
+Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--rerun-copied=} {--reason=} {--scope-hash=} {--attempt=} {--phase=} {--total=} {--folder-plan} {--folder-index=} {--folder-slot=} {--missing=} {--transfer-exit=}', function (): int {
     $action = $this->argument('action');
     $workerAttempt = (string) $this->option('attempt');
     if (! preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D', $workerAttempt)) {
         $this->error('A valid worker attempt UUID is required.');
         return 1;
+    }
+    $reason = $this->option('reason');
+    if ($reason !== null && ($action !== 'failed' || TestFailure::tryFrom($reason) === null)) {
+        $this->error('Invalid worker failure reason.');
+        return 1;
+    }
+    $transferExit = $this->option('transfer-exit');
+    $phase = $this->option('phase');
+    if ($transferExit !== null) {
+        if ($action !== 'failed' || ! in_array($phase, ['login', 'preview', 'copy', 'rerun', 'verify'], true)
+            || ! preg_match('/^[1-9][0-9]{0,2}$/D', $transferExit) || (int) $transferExit > 255) {
+            $this->error('Invalid transfer exit status.');
+            return 1;
+        }
+        $reason = TestFailure::fromTransferExit((int) $transferExit)?->value ?? $reason;
     }
     if ($action === 'preflight-succeeded') {
         $plan = null;
@@ -190,7 +205,7 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
         }
     }
 
-    return DB::transaction(function () use ($destination, $claimStatus): int {
+    $transition = function () use ($destination, $claimStatus, $reason): int {
         $attempt = (string) $this->option('attempt');
         if (! preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D', $attempt)) {
             $this->error('A valid worker attempt UUID is required.');
@@ -412,13 +427,6 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                 ->where('expires_at', '>', $now)
                 ->update(['status' => 'test_running', 'queued_at' => $now, 'updated_at' => $now]);
         } elseif (in_array($action, ['succeeded', 'failed'], true)) {
-            $reason = $this->option('reason');
-            if ($reason !== null && ($action !== 'failed' || TestFailure::tryFrom($reason) === null)) {
-                $this->error('Invalid worker failure reason.');
-
-                return 1;
-            }
-
             $kind = MigrationAttempt::live($attempt, $this->argument('id'))->value('kind');
             $preflightAttempt = $kind === 'preflight';
             if (in_array($kind, ['preflight', 'verify'], true) && $action === 'succeeded') {
@@ -479,7 +487,23 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             MigrationAttempt::record($attempt, $this->argument('id'));
         }
         return 0;
-    });
+    };
+    try {
+        $result = DB::transaction($transition);
+    } catch (\PDOException $error) {
+        // SQLite extended result codes retain the primary code in their low byte.
+        if (in_array(((int) ($error->errorInfo[1] ?? 0)) & 255, [5, 6], true)) {
+            return 75;
+        }
+        throw $error;
+    }
+    if ($result === 0 && $transferExit !== null) {
+        // Dispatcher output is discarded, so retain validated fields in the daily file log.
+        \Illuminate\Support\Facades\Log::channel('daily')->warning('IMAP transfer process exited unsuccessfully.', [
+            'attempt' => $workerAttempt, 'phase' => $phase, 'exit_code' => (int) $transferExit, 'reason' => $reason,
+        ]);
+    }
+    return $result;
 })->purpose('Record a manual test worker transition');
 
 Artisan::command('migrator:recover-tests', function (): void {

@@ -28,8 +28,9 @@ final class DispatchMigration implements ShouldQueue, ShouldBeUnique
         ]);
         $process->setTimeout(25230);
         $process->disableOutput();
-        if ($process->run() !== 0) {
-            throw new \RuntimeException('Migration dispatcher failed; inspect attempt status.');
+        $exit = $process->run();
+        if ($exit !== 0) {
+            throw new \RuntimeException('Migration dispatcher exited with status '.$exit.'. Inspect the migration attempt and worker log.');
         }
     }
 }

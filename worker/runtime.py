@@ -280,7 +280,8 @@ def main():
 
 if __name__ == '__main__':
     try:
-        sys.exit(main())
+        result = main()
+        sys.exit(result if result >= 0 else 128 - result)
     except Exception:
         print('Isolated transfer runtime failed; no credential values were logged.', file=sys.stderr)
         sys.exit(1)
