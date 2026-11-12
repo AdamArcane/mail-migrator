@@ -40,7 +40,7 @@
                     </tr>
                 @endforeach
                 <tr>
-                    <th scope="row">Other email (IMAP)</th>
+                    <th scope="row">{{ \App\Support\SupportedSourceProviders::GENERIC_IMAP }}</th>
                     <td>Recipient enters server settings</td>
                     <td><span class="status-pill status-pill--{{ $imapAvailable ? 'ready' : 'neutral' }}">{{ $imapAvailable ? 'Available' : 'Requires HTTPS' }}</span></td>
                     <td><a href="{{ route('admin.sources.imap.fallback', absolute: false) }}" aria-label="Edit Other email (IMAP) instructions">Edit instructions</a></td>

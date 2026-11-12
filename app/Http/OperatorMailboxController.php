@@ -14,8 +14,11 @@ use App\Support\SourceMailbox;
 use App\Support\SupportedSourceProviders;
 use App\Support\TestJobScope;
 use App\Support\TokenRefreshFailure;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -24,6 +27,8 @@ use Illuminate\Validation\ValidationException;
 
 final class OperatorMailboxController
 {
+    private const POLICY = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
     public static function begin(Request $request, array $context): RedirectResponse
     {
         abort_unless(MailboxConnection::available(), 409, 'Shared mailboxes are unavailable until the database is updated.');
@@ -60,6 +65,42 @@ final class OperatorMailboxController
         return self::begin($request, ['target' => 'saved', 'saved' => $id] + ($account ? ['provider' => $account->provider] : []));
     }
 
+    public function confirmDelete(Request $request, int $id): Response
+    {
+        $mailbox = MailboxConnection::saved()->firstWhere('id', $id);
+        abort_if($mailbox === null, 404);
+
+        $inModal = $request->boolean('modal');
+        return response()->view($inModal ? 'operator-mailbox-action-content' : 'operator-mailbox-action', [
+            'mailbox' => $mailbox, 'inModal' => $inModal,
+        ], headers: ['Content-Security-Policy' => self::POLICY]);
+    }
+
+    private function saveName(Request $request, string $flow, int $id, array $name): RedirectResponse
+    {
+        if ($name !== []) {
+            abort_unless(DB::table('saved_destinations')->where('id', $id)->update($name) === 1, 404);
+        }
+        return $this->savedRedirect($request, $flow);
+    }
+
+    private function savedRedirect(Request $request, string $flow): RedirectResponse
+    {
+        $request->session()->forget('operator_mailboxes.'.$flow);
+        $request->session()->flash('operator_notice', 'Mailbox saved.');
+
+        return new RedirectResponse(route('operator.destinations', absolute: false), 303);
+    }
+
+    public function delete(Request $request, int $id): RedirectResponse
+    {
+        // Migrations can still reference the connection. The existing cleanup removes unused connections.
+        abort_unless(DB::table('saved_destinations')->where('id', $id)->delete() === 1, 404);
+        $request->session()->flash('operator_notice', 'Saved mailbox deleted.');
+
+        return new RedirectResponse(route('operator.destinations', absolute: false), 303);
+    }
+
     public function form(Request $request, string $flow)
     {
         $context = self::context($request, $flow);
@@ -68,6 +109,11 @@ final class OperatorMailboxController
         $locked = $context['provider'] ?? $expected->provider ?? null;
         $provider = $locked ?? $request->query('provider');
         $provider = is_string($provider) && isset($providers[$provider]) ? $provider : null;
+        if (isset($context['saved'])) {
+            $providers[$expected->provider_option] ??= $expected->label;
+            $selection = $request->old('provider', $context['selected_provider'] ?? $expected->provider_option);
+            $provider = is_string($selection) && isset($providers[$selection]) ? $selection : $expected->provider_option;
+        }
         $account = MailboxConnection::find($context['pending'] ?? null);
         $profile = $provider !== null && str_starts_with($provider, 'imap-')
             ? DB::table('imap_source_profiles')->where('id', substr($provider, 5))->where('enabled', true)->first() : null;
@@ -79,6 +125,8 @@ final class OperatorMailboxController
             ],
             'profile' => $profile, 'expected' => $expected,
             'canSave' => $account !== null && GoogleCredentials::canRefresh($account),
+            'canName' => self::canName($context),
+            'canRename' => isset($context['saved']) && MailboxConnection::namesAvailable(),
             'returnUrl' => self::returnUrl($context),
         ], headers: ['Content-Security-Policy' => "default-src 'none'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"]);
     }
@@ -87,12 +135,30 @@ final class OperatorMailboxController
     {
         $context = self::context($request, $flow);
         $expected = self::expected($context);
+        $name = self::displayName($request, $context);
         $provider = $context['provider'] ?? $expected->provider ?? $request->input('provider');
+        if (isset($context['saved'])) {
+            $provider = $request->input('provider', $expected->provider_option);
+            if ($provider === $expected->provider_option && $expected->provider !== 'imap' && ! $request->boolean('reconnect')) {
+                return $this->saveName($request, $flow, $context['saved'], $name);
+            }
+        }
         abort_unless(is_string($provider) && isset(SupportedSourceProviders::labels()[$provider]), 409, 'This provider is unavailable.');
+        if (isset($context['saved']) && ($provider === 'imap' || str_starts_with($provider, 'imap-'))) {
+            $profile = $provider === 'imap' ? null : DB::table('imap_source_profiles')
+                ->where('id', substr($provider, 5))->where('enabled', true)->first();
+            abort_if($provider !== 'imap' && $profile === null, 409, 'This IMAP preset is unavailable.');
+
+            return $this->updateSavedImap($request, $flow, $expected, $name, $imap, $profile);
+        }
         if ($provider !== 'imap' && ! str_starts_with($provider, 'imap-')) {
             $controller = str_starts_with($provider, CustomOAuthSource::PREFIX)
                 ? new CustomOAuthConsentController(CustomOAuthSource::find($provider))
                 : app(SupportedSourceProviders::authorizer($provider));
+            if (isset($context['saved'])) {
+                $request->session()->put('operator_mailboxes.'.$flow.'.name_update', $name);
+                $request->session()->put('operator_mailboxes.'.$flow.'.selected_provider', $provider);
+            }
             return $controller->startOperator($request, $flow);
         }
 
@@ -120,7 +186,71 @@ final class OperatorMailboxController
             'encrypted_password' => Crypt::encryptString($input['password']),
         ];
 
-        return $this->finish($request, $flow, $context, $mailbox, (bool) ($input['save_mailbox'] ?? false), $folders);
+        return $this->finish($request, $flow, $context, $mailbox, (bool) ($input['save_mailbox'] ?? false), $folders, $name);
+    }
+
+    private function updateSavedImap(Request $request, string $flow, object $saved, array $name, GenericImapFolders $imap, ?object $profile): RedirectResponse
+    {
+        if ($profile !== null) {
+            $request->merge(['host' => $profile->host, 'security' => $profile->security]);
+        }
+        $rules = MigrationDestination::rules();
+        $input = $request->validate([
+            'host' => $saved->provider === 'imap' ? ['sometimes', ...$rules['host']] : $rules['host'],
+            'login' => ['sometimes', ...$rules['login']],
+            'security' => ['sometimes', 'required', Rule::in(['tls', 'starttls'])],
+            'password' => ['nullable', ...array_diff($rules['password'], ['required'])],
+        ]);
+        $connection = [
+            'host' => strtolower($input['host'] ?? $saved->host),
+            'login' => $input['login'] ?? $saved->login,
+            'security' => $input['security'] ?? $saved->security,
+        ];
+        $original = ['host' => $saved->host, 'login' => $saved->login, 'security' => $saved->security];
+        $password = $input['password'] ?? null;
+        if ($profile !== null && strcasecmp($connection['host'], $saved->host) !== 0 && $password === null) {
+            throw ValidationException::withMessages(['password' => 'Enter the IMAP password for the selected provider.']);
+        }
+        $endpointChanged = $saved->provider !== 'imap' || $connection !== (['host' => strtolower($saved->host)] + $original);
+        if (! $endpointChanged && $password === null) {
+            return $this->saveName($request, $flow, $saved->id, $name);
+        }
+
+        $query = DB::table('saved_destinations')->where('id', $saved->id)->where('provider', $saved->provider)
+            ->where('connection_id', $saved->connection_id)->where($original);
+        $encrypted = $query->value('encrypted_password');
+        try {
+            $storedPassword = $encrypted === null ? null : Crypt::decryptString($encrypted);
+        } catch (DecryptException) {
+            $storedPassword = null;
+        }
+        $passwordChanged = $password !== null && ($storedPassword === null || ! hash_equals($storedPassword, $password));
+        if (! $endpointChanged && ! $passwordChanged) {
+            return $this->saveName($request, $flow, $saved->id, $name);
+        }
+
+        $password ??= $storedPassword;
+        if ($password === null) {
+            throw ValidationException::withMessages(['password' => 'Enter the IMAP password to verify this connection.']);
+        }
+        try {
+            $imap->discover($connection['host'], $connection['login'], $password,
+                ImapEndpoint::port($connection['security']), $connection['security']);
+        } catch (\RuntimeException) {
+            throw ValidationException::withMessages(['connection' => 'Could not connect securely. Check the IMAP server, username and password.']);
+        }
+
+        try {
+            $updated = $query->where('encrypted_password', $encrypted)->update($connection + $name + [
+                'provider' => 'imap', 'connection_id' => null,
+                'encrypted_password' => $passwordChanged ? Crypt::encryptString($password) : $encrypted,
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['connection' => 'A mailbox with these connection settings is already saved.']);
+        }
+        abort_unless($updated === 1, 409, 'The saved mailbox changed. Reopen it and try again.');
+
+        return $this->savedRedirect($request, $flow);
     }
 
     public function confirm(Request $request, string $flow): RedirectResponse
@@ -129,6 +259,7 @@ final class OperatorMailboxController
         $account = MailboxConnection::find($context['pending'] ?? null);
         abort_unless(MailboxConnection::oauthUsable($account) && isset(SupportedSourceProviders::labels()[$account->provider]), 409, 'The connection expired. Connect the mailbox again.');
         $input = $request->validate(['save_mailbox' => ['sometimes', 'boolean']]);
+        $name = self::displayName($request, $context) + ($context['name_update'] ?? []);
 
         try {
             $account = MailboxConnection::fresh($account->id);
@@ -136,7 +267,11 @@ final class OperatorMailboxController
         } catch (\RuntimeException) {
             throw ValidationException::withMessages(['connection' => 'Could not verify IMAP access to this mailbox. Check the provider settings or reconnect.']);
         }
-        return $this->finish($request, $flow, $context, $account, (bool) ($input['save_mailbox'] ?? false), $folders);
+        try {
+            return $this->finish($request, $flow, $context, $account, (bool) ($input['save_mailbox'] ?? false), $folders, $name);
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['connection' => 'A mailbox with these connection settings is already saved.']);
+        }
     }
 
     public function useSaved(Request $request, string $name, int $id): RedirectResponse
@@ -161,7 +296,14 @@ final class OperatorMailboxController
             throw ValidationException::withMessages(['source_mailbox' => 'Could not connect to this saved mailbox. Reconnect it from Mailboxes or choose a different source.']);
         }
 
-        $id = self::createSource($name, $account, $folders);
+        $id = DB::transaction(function () use ($name, $account, $folders): string {
+            $id = self::createSource($name, $account, $folders);
+            if ($account->provider !== 'imap' && MailboxConnection::find($account->id) === null) {
+                throw ValidationException::withMessages(['source_mailbox' => 'This saved mailbox is unavailable. Choose a different source.']);
+            }
+
+            return $id;
+        });
         return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
     }
 
@@ -177,18 +319,20 @@ final class OperatorMailboxController
         return new RedirectResponse(route('operator.mailbox.form', ['flow' => $flow], false), 303);
     }
 
-    private function finish(Request $request, string $flow, array $context, object $account, bool $save, ?array $folders = null): RedirectResponse
+    private function finish(Request $request, string $flow, array $context, object $account, bool $save, array $folders, array $name): RedirectResponse
     {
         $expected = self::expected($context);
-        if ($expected !== null && ! self::matches($account, $expected)) {
+        $changingProvider = isset($context['saved'], $context['selected_provider'])
+            && $context['selected_provider'] !== $expected->provider && $context['selected_provider'] === $account->provider;
+        if ($expected !== null && ! $changingProvider && ! self::matches($account, $expected)) {
             throw ValidationException::withMessages(['connection' => 'Connect the original mailbox to continue.']);
         }
-        $id = DB::transaction(function () use ($context, $account, $save, $folders): ?string {
+        $id = DB::transaction(function () use ($context, $account, $save, $folders, $name): ?string {
             if ($save || $context['target'] === 'saved') {
                 if ($account->provider !== 'imap' && ! GoogleCredentials::canRefresh($account)) {
                     throw ValidationException::withMessages(['connection' => 'This provider did not grant renewable access. Connect again to save this mailbox.']);
                 }
-                MailboxConnection::save($account);
+                MailboxConnection::save($account, $name, $context['saved'] ?? null);
             }
             if ($context['target'] === 'destination') {
                 $id = $context['migration'];
@@ -239,6 +383,22 @@ final class OperatorMailboxController
 
         return new RedirectResponse($id === null ? route('operator.destinations', absolute: false)
             : route('operator.setup', ['id' => $id], false), 303);
+    }
+
+    private static function canName(array $context): bool
+    {
+        return $context['target'] === 'saved' && ! isset($context['saved']) && MailboxConnection::namesAvailable();
+    }
+
+    private static function displayName(Request $request, array $context): array
+    {
+        if ($context['target'] !== 'saved' || ! $request->has('display_name') || ! MailboxConnection::namesAvailable()) {
+            return [];
+        }
+
+        $name = $request->validate(['display_name' => ['nullable', 'string', 'max:120']]);
+
+        return isset($context['saved']) || $name['display_name'] !== null ? $name : [];
     }
 
     private static function expected(array $context): ?object

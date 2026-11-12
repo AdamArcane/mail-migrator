@@ -1,4 +1,7 @@
 @unless($fixedHost ?? false)
+@if (isset($editProvider))
+<fieldset class="mailbox-provider-fields" data-generic-imap @if ($editProvider !== 'imap') hidden disabled @endif>
+@endif
 <div class="form-field">
     <label for="destination-host">IMAP server hostname</label>
     @php($hostValue = old('host', $defaultHost ?? ''))
@@ -18,6 +21,9 @@
         @error('security')<p class="field-error" role="alert">{{ $message }}</p>@enderror
     </div>
 @endif
+@if (isset($editProvider))
+</fieldset>
+@endif
 @unless($fixedLogin ?? false)
 <div class="form-field">
     <label for="destination-login">Account username</label>
@@ -29,6 +35,7 @@
 @endunless
 <div class="form-field">
     <label for="destination-password">IMAP password</label>
-    <input id="destination-password" name="password" type="password" maxlength="1024" autocomplete="new-password" @required($required ?? false)>
+    <input id="destination-password" name="password" type="password" maxlength="1024" autocomplete="new-password" @required($passwordRequired ?? $required ?? false)>
+    @if (isset($passwordHint))<p class="field-hint">{{ $passwordHint }}</p>@endif
     @error('password')<p class="field-error" role="alert">{{ $message }}</p>@enderror
 </div>

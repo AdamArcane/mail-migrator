@@ -18,10 +18,11 @@
         <x-tabler-icon name="menu-2" :size="22" /><span>Menu</span>
     </button>
     <nav id="workspace-navigation" class="workspace-navigation" aria-label="Main navigation">
+            @php($mailboxesSelected = request()->routeIs('operator.destinations*', 'operator.mailbox.saved') || trim($__env->yieldContent('workspace-section')) === 'destinations')
             @foreach ([['operator.overview', 'Overview', 'overview', 'dashboard'], ['operator.index', 'Migrations', 'migrations', 'arrows-exchange'], ['operator.destinations', 'Mailboxes', 'destinations', 'inbox'], ['admin.settings', 'Settings', 'settings', 'settings']] as [$route, $label, $section, $icon])
                 @continue($section === 'settings' && auth()->user()?->role !== 'admin')
-                @php($selected = match ($section) { 'overview' => request()->routeIs('operator.overview'), 'destinations' => request()->routeIs('operator.destinations*', 'operator.mailbox.saved'), 'settings' => request()->routeIs('admin.*'), default => request()->routeIs('operator.*') && !request()->routeIs('operator.overview', 'operator.destinations*', 'operator.mailbox.saved', 'operator.preferences') })
-                <a href="{{ route($route, absolute: false) }}" @if($selected) aria-current="page" @endif><x-tabler-icon :name="$icon" :size="20" />{{ $label }}</a>
+                @php($selected = match ($section) { 'overview' => request()->routeIs('operator.overview'), 'destinations' => $mailboxesSelected, 'settings' => request()->routeIs('admin.*'), default => ! $mailboxesSelected && request()->routeIs('operator.*') && ! request()->routeIs('operator.overview', 'operator.preferences') })
+                <a href="{{ route($route, absolute: false) }}"@if($selected) aria-current="page"@endif><x-tabler-icon :name="$icon" :size="20" />{{ $label }}</a>
             @endforeach
     </nav>
     <div class="workspace-footer" id="workspace-account">
@@ -55,5 +56,6 @@
 <script src="/workspace-navigation.js" defer></script>
 <script src="/operator-modals.js" defer></script>
 <script src="/operator-links.js" defer></script>
+@stack('scripts')
 </body>
 </html>

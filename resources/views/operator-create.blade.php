@@ -32,7 +32,7 @@
                                     <select id="source-mailbox" name="source_mailbox">
                                         <option value="">Choose a saved mailbox</option>
                                         @foreach ($saved as $account)
-                                            <option value="{{ $account->id }}" @disabled($account->reconnect) @selected((string) old('source_mailbox') === (string) $account->id)>{{ $account->login }} · {{ $account->host }}{{ $account->security === 'starttls' ? ' · STARTTLS' : '' }}{{ ($account->provider ?? 'imap') !== 'imap' ? ' · '.$account->label : '' }}{{ $account->reconnect ? ' · Reconnect required' : '' }}</option>
+                                            <option value="{{ $account->id }}" @disabled($account->reconnect) @selected((string) old('source_mailbox') === (string) $account->id)>{{ isset($account->display_name) ? $account->display_name.' · ' : '' }}{{ $account->login }} · {{ $account->host }}{{ $account->security === 'starttls' ? ' · STARTTLS' : '' }}{{ ($account->provider ?? 'imap') !== 'imap' ? ' · '.$account->label : '' }}{{ $account->reconnect ? ' · Reconnect required' : '' }}</option>
                                         @endforeach
                                     </select>
                                 </div>

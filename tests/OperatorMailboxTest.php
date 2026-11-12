@@ -70,6 +70,59 @@ final class OperatorMailboxTest extends TestCase
         $this->assertSame(" password with spaces \n password with spaces \n", Artisan::output());
     }
 
+    public function test_saved_mailboxes_can_be_named_edited_and_deleted(): void
+    {
+        $this->mock(GenericImapFolders::class)->shouldReceive('discover')
+            ->with('imap.example.com', 'Target', 'fixture-password', 143, 'starttls')->once()->andReturn(self::FOLDERS)
+            ->shouldReceive('discover')->with('imap.example.com', 'Target', 'updated-password', 143, 'starttls')->once()->andReturn(self::FOLDERS)
+            ->shouldReceive('discover')->with('imap.example.com', 'Source', ' password with spaces ', 143, 'starttls')->andReturn(self::FOLDERS);
+        $flow = $this->get('/operator/mailboxes/connect')->assertStatus(303)->headers->get('Location');
+        $this->get($flow.'?provider=imap')->assertOk()->assertSee('Display name (optional)');
+        $this->post($flow, [
+            'provider' => 'imap', 'host' => 'imap.example.com', 'login' => 'Target',
+            'security' => 'starttls', 'password' => 'fixture-password', 'display_name' => 'Old mail server',
+        ])->assertRedirect('/operator/destinations');
+
+        $savedId = DB::table('saved_destinations')->where('login', 'Target')->value('id');
+        $mailbox = '/operator/mailboxes/'.$savedId;
+        $this->get('/operator/destinations')->assertOk()->assertSee('<table', false)
+            ->assertSee('href="/operator/mailboxes/connect/'.$savedId.'">Old mail server</a>', false)
+            ->assertSee('Target')->assertSee('Other email (IMAP)')->assertDontSee('Rename mailbox');
+        $edit = $this->get('/operator/mailboxes/connect/'.$savedId)->assertStatus(303)->headers->get('Location');
+        $this->get($edit)->assertOk()->assertSee('Edit mailbox')->assertSee('value="Old mail server"', false)
+            ->assertSee('href="/operator/destinations" aria-current="page"', false)
+            ->assertDontSee('href="/operator" aria-current="page"', false)
+            ->assertSee('>Save</button>', false)->assertDontSee('Verify and save mailbox');
+        $this->from($edit)->post($edit, ['display_name' => str_repeat('a', 121)])
+            ->assertRedirect($edit)->assertSessionHasErrors('display_name');
+        $this->post($edit, ['display_name' => '', 'password' => ''])->assertRedirect('/operator/destinations');
+        $this->assertDatabaseHas('saved_destinations', ['id' => $savedId, 'display_name' => null]);
+        $edit = $this->get('/operator/mailboxes/connect/'.$savedId)->assertStatus(303)->headers->get('Location');
+        $this->post($edit, ['display_name' => 'Old server', 'password' => 'fixture-password'])->assertRedirect('/operator/destinations');
+        $this->assertSame('fixture-password', Crypt::decryptString(
+            DB::table('saved_destinations')->where('id', $savedId)->value('encrypted_password')
+        ));
+
+        $reconnect = $this->get('/operator/mailboxes/connect/'.$savedId)->assertStatus(303)->headers->get('Location');
+        $this->post($reconnect, ['display_name' => 'Archive inbox', 'password' => 'updated-password'])->assertRedirect('/operator/destinations');
+        $this->assertDatabaseHas('saved_destinations', ['id' => $savedId, 'display_name' => 'Archive inbox']);
+        $this->get('/operator/invitations/new')->assertOk()->assertSee('Archive inbox · Target · imap.example.com');
+        $setup = $this->newImap('Transfer', 'Source');
+        $this->get($setup)->assertOk()->assertSee('Archive inbox · Target · imap.example.com');
+        $this->queue($setup, 'saved:'.$savedId);
+
+        $this->get($mailbox.'/delete')->assertOk()->assertSee('Archive inbox')->assertSee('Delete mailbox');
+        $this->assertDatabaseHas('saved_destinations', ['id' => $savedId]);
+        $this->post($mailbox.'/delete')->assertRedirect('/operator/destinations');
+        $this->assertDatabaseMissing('saved_destinations', ['id' => $savedId]);
+        $this->post($mailbox.'/delete')->assertNotFound();
+        $this->get('/operator/destinations')->assertOk()->assertSee('No mailboxes saved yet.');
+        $this->get('/operator/invitations/new')->assertOk()->assertDontSee('Archive inbox');
+        $this->withoutMockingConsoleOutput();
+        $this->assertSame(0, Artisan::call('migrator:imap-test', $this->claimArguments($this->job($setup), (string) Str::uuid())));
+        $this->assertSame(" password with spaces \nupdated-password\n", Artisan::output());
+    }
+
     public function test_oauth_mailbox_reuses_one_grant_on_either_side_and_requires_reconnect_after_revocation(): void
     {
         $create = $this->post('/operator/invites', ['name' => 'OAuth source', 'source_mode' => 'new'])
@@ -130,6 +183,128 @@ final class OperatorMailboxTest extends TestCase
         $this->get('/operator/destinations')->assertOk()->assertSee('Reconnect required')->assertDontSee('rotated-refresh');
         $this->assertDatabaseHas('saved_destinations', ['id' => $saved->id, 'connection_id' => $saved->connection_id]);
         $this->get($setup)->assertOk()->assertSee('Reconnect source mailbox');
+        $this->post('/operator/mailboxes/'.$saved->id.'/delete')->assertRedirect('/operator/destinations');
+        $this->assertDatabaseMissing('saved_destinations', ['id' => $saved->id]);
+        $this->assertDatabaseHas('mailbox_connections', ['id' => $saved->connection_id]);
+        $this->assertSame($saved->connection_id, $this->job($destinationSetup)->destination_mailbox_id);
+    }
+
+    public function test_editing_imap_settings_verifies_only_changed_connections(): void
+    {
+        $password = Crypt::encryptString('fixture-password');
+        $settings = ['host' => 'imap.example.com', 'login' => 'Target', 'security' => 'tls'];
+        $id = DB::table('saved_destinations')->insertGetId($settings + ['encrypted_password' => $password]);
+        $editUrl = '/operator/mailboxes/connect/'.$id;
+        $this->mock(GenericImapFolders::class)->shouldReceive('discover')
+            ->with('mail.example.com', 'Target', 'fixture-password', 993, 'tls')->once()->andReturn(self::FOLDERS)
+            ->shouldReceive('discover')->with('mail.example.com', 'NewTarget', 'fixture-password', 993, 'tls')->once()->andReturn(self::FOLDERS)
+            ->shouldReceive('discover')->with('mail.example.com', 'NewTarget', 'fixture-password', 143, 'starttls')->once()->andReturn(self::FOLDERS)
+            ->shouldReceive('discover')->with('unavailable.example.com', 'NewTarget', 'fixture-password', 143, 'starttls')->once()
+            ->andThrow(new \RuntimeException('Connection refused'));
+
+        $edit = $this->get($editUrl)->assertStatus(303)->headers->get('Location');
+        $this->get($edit)->assertOk()->assertSee('value="imap.example.com"', false)
+            ->assertSee('value="Target"', false)->assertSee('value="tls" selected', false);
+        $this->post($edit, array_replace($settings, ['host' => 'IMAP.EXAMPLE.COM']) + ['display_name' => 'Saved name', 'password' => ''])
+            ->assertRedirect('/operator/destinations');
+
+        foreach (['host' => 'mail.example.com', 'login' => 'NewTarget', 'security' => 'starttls'] as $field => $value) {
+            $settings[$field] = $value;
+            $edit = $this->get($editUrl)->assertStatus(303)->headers->get('Location');
+            $this->post($edit, $settings + ['password' => ''])->assertRedirect('/operator/destinations');
+            $this->assertDatabaseHas('saved_destinations', $settings + [
+                'id' => $id, 'display_name' => 'Saved name', 'encrypted_password' => $password,
+            ]);
+        }
+
+        $edit = $this->get($editUrl)->assertStatus(303)->headers->get('Location');
+        $this->from($edit)->post($edit, array_replace($settings, ['host' => 'unavailable.example.com']) + ['display_name' => 'Unsaved'])
+            ->assertRedirect($edit)->assertSessionHasErrors('connection');
+        $this->assertDatabaseHas('saved_destinations', $settings + ['id' => $id, 'display_name' => 'Saved name']);
+    }
+
+    public function test_mailboxes_show_configured_provider_names(): void
+    {
+        foreach ([
+            ['host' => 'IMAP.FASTMAIL.COM', 'login' => 'fastmail@example.com', 'security' => 'tls', 'provider' => 'imap'],
+            ['host' => 'imap.fastmail.com', 'login' => 'other@example.com', 'security' => 'starttls', 'provider' => 'imap'],
+            ['host' => 'imap.gmail.com', 'login' => 'google@example.com', 'security' => 'tls', 'provider' => 'google'],
+        ] as $mailbox) {
+            DB::table('saved_destinations')->insert($mailbox);
+        }
+        $this->get('/operator/destinations')->assertOk()->assertSeeInOrder([
+            'fastmail@example.com', 'IMAP.FASTMAIL.COM', 'Fastmail',
+            'other@example.com', 'imap.fastmail.com', 'Other email (IMAP)',
+            'google@example.com', 'imap.gmail.com', 'Google',
+        ]);
+
+        DB::table('imap_source_profiles')->where('name', 'Fastmail')->update(['name' => 'Company mail', 'enabled' => false]);
+        $this->get('/operator/destinations')->assertOk()->assertSee('Company mail')->assertDontSee('Fastmail');
+    }
+
+    public function test_editing_an_oauth_mailbox_only_reconnects_when_requested(): void
+    {
+        $flow = $this->get('/operator/mailboxes/connect')->assertStatus(303)->headers->get('Location');
+        $this->authorizeGoogle($flow, 'oauth@example.com', renewable: true);
+        $this->post($flow.'/confirm', ['display_name' => 'Original name'])->assertRedirect('/operator/destinations');
+        $saved = DB::table('saved_destinations')->where('login', 'oauth@example.com')->first();
+        $editUrl = '/operator/mailboxes/connect/'.$saved->id;
+
+        $edit = $this->get($editUrl)->assertStatus(303)->headers->get('Location');
+        $this->get($edit)->assertOk()->assertSee('Reconnect with Google')->assertSee('>Save</button>', false);
+        $this->post($edit, ['display_name' => 'New name'])->assertRedirect('/operator/destinations');
+        $this->assertDatabaseHas('saved_destinations', [
+            'id' => $saved->id, 'display_name' => 'New name', 'connection_id' => $saved->connection_id,
+        ]);
+
+        $edit = $this->get($editUrl)->assertStatus(303)->headers->get('Location');
+        $this->post($edit, ['display_name' => '', 'reconnect' => '1'])->assertRedirect($edit);
+        $this->get($edit)->assertOk()->assertSee('Continue to provider');
+        $oauth = session('operator_mailboxes.'.basename($edit).'.oauth');
+        $this->get('/oauth/google/callback?code=fixture&state='.$oauth['state'])->assertRedirect($edit);
+        $this->post($edit.'/confirm')->assertRedirect('/operator/destinations');
+        $this->assertDatabaseHas('saved_destinations', ['id' => $saved->id, 'display_name' => null]);
+        $this->assertNotSame($saved->connection_id, DB::table('saved_destinations')->where('id', $saved->id)->value('connection_id'));
+    }
+
+    public function test_editing_a_mailbox_can_switch_between_imap_presets_and_oauth(): void
+    {
+        $id = DB::table('saved_destinations')->insertGetId([
+            'host' => 'imap.example.com', 'login' => 'oauth@example.com',
+            'encrypted_password' => Crypt::encryptString('old-password'),
+        ]);
+        $editUrl = '/operator/mailboxes/connect/'.$id;
+        $preset = 'imap-'.DB::table('imap_source_profiles')->where('name', 'Fastmail')->value('id');
+        $this->mock(GenericImapFolders::class)->shouldReceive('discover')
+            ->with('imap.fastmail.com', 'oauth@example.com', 'fastmail-password', 993, 'tls')->once()->andReturn(self::FOLDERS)
+            ->shouldReceive('discover')->with('imap.fastmail.com', 'oauth@example.com', 'new-password', 993, 'tls')->once()->andReturn(self::FOLDERS);
+        $edit = $this->get($editUrl)->assertStatus(303)->headers->get('Location');
+        $this->from($edit)->post($edit, ['provider' => $preset])->assertSessionHasErrors('password');
+        $this->post($edit, [
+            'provider' => $preset, 'host' => 'ignored.example.com', 'security' => 'starttls', 'password' => 'fastmail-password',
+        ])->assertRedirect('/operator/destinations');
+        $this->assertDatabaseHas('saved_destinations', ['id' => $id, 'host' => 'imap.fastmail.com', 'security' => 'tls']);
+
+        $edit = $this->get($editUrl)->assertStatus(303)->headers->get('Location');
+        $this->get($edit)->assertOk()->assertSee('value="'.$preset.'" selected', false)
+            ->assertSee('data-generic-imap  hidden disabled', false);
+        $this->post($edit, ['provider' => 'google'])->assertRedirect($edit);
+        $oauth = session('operator_mailboxes.'.basename($edit).'.oauth');
+        Http::fake([
+            'https://oauth2.googleapis.com/token' => Http::response([
+                'access_token' => 'first-access', 'expires_in' => 3600, 'refresh_token' => 'first-refresh', 'scope' => 'https://mail.google.com/',
+            ]),
+            'https://openidconnect.googleapis.com/v1/userinfo' => Http::response(['email' => 'oauth@example.com', 'email_verified' => true]),
+        ]);
+        $this->get('/oauth/google/callback?code=fixture&state='.$oauth['state'])->assertRedirect($edit);
+        $this->post($edit.'/confirm')->assertRedirect('/operator/destinations');
+        $this->assertDatabaseHas('saved_destinations', ['id' => $id, 'provider' => 'google', 'encrypted_password' => null]);
+
+        $edit = $this->get($editUrl)->assertStatus(303)->headers->get('Location');
+        $this->post($edit, ['provider' => $preset, 'password' => 'new-password'])->assertRedirect('/operator/destinations');
+        $this->assertDatabaseHas('saved_destinations', [
+            'id' => $id, 'host' => 'imap.fastmail.com', 'provider' => 'imap', 'connection_id' => null,
+        ]);
     }
 
     public function test_access_only_oauth_can_be_used_as_a_new_destination_but_cannot_be_saved(): void

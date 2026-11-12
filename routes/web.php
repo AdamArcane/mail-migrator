@@ -82,6 +82,10 @@ Route::get('/operator/destinations', [OperatorController::class, 'destinations']
 Route::post('/operator/destinations', [OperatorController::class, 'saveDestination'])->name('operator.destinations.save');
 Route::get('/operator/mailboxes/connect/{id?}', [App\Http\OperatorMailboxController::class, 'saved'])
     ->whereNumber('id')->name('operator.mailbox.saved');
+Route::get('/operator/mailboxes/{id}/delete', [App\Http\OperatorMailboxController::class, 'confirmDelete'])
+    ->whereNumber('id')->name('operator.destinations.delete.form');
+Route::post('/operator/mailboxes/{id}/delete', [App\Http\OperatorMailboxController::class, 'delete'])
+    ->whereNumber('id')->name('operator.destinations.delete');
 Route::get('/operator/mailboxes/connection/{flow}', [App\Http\OperatorMailboxController::class, 'form'])
     ->whereUuid('flow')->name('operator.mailbox.form');
 Route::post('/operator/mailboxes/connection/{flow}', [App\Http\OperatorMailboxController::class, 'connect'])

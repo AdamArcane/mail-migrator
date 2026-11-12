@@ -270,6 +270,21 @@ body.workspace-ui { padding: 0; background: var(--canvas); color: var(--ink); fo
 .workspace-topbar nav > span { padding: 0; }
 .workspace-ui .operator-flow { margin: 0 auto; max-width: 48rem; }
 .workspace-ui .settings-flow, .workspace-ui .migration-detail-flow { max-width: 60rem; }
+.workspace-ui .mailboxes-flow { max-width: 68rem; }
+.mailboxes-table :is(th, td) { overflow-wrap: anywhere; vertical-align: middle; }
+.workspace-ui .mailboxes-table th[scope="row"] { background: transparent; color: var(--ink); font-size: inherit; }
+.workspace-ui .mailboxes-table tr:last-child th[scope="row"] { border-bottom: 0; }
+.mailboxes-table th[scope="row"] .field-hint { display: block; font-weight: 400; }
+.mailbox-actions-cell { width: 1%; }
+.mailbox-actions-heading { white-space: nowrap; }
+.mailbox-provider-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.mailbox-actions { display: flex; gap: 6px; }
+.mailbox-actions a { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.mailbox-actions a:hover { background: var(--hover); }
+.mailbox-actions .mailbox-delete-action { color: light-dark(#8b2940, #ffadbc); }
+@media (max-width: 700px) {
+    .mailbox-actions a { width: 44px; height: 44px; }
+}
 .workspace-ui .back-link { display: inline-flex; margin-bottom: 20px; text-decoration: none; }
 .workspace-ui .form-card { padding: clamp(20px, 3vw, 30px); }
 .workspace-ui .form-field label, .recipient-ui .form-field label { font-size: .875rem; font-weight: 650; }
@@ -280,7 +295,7 @@ body.workspace-ui { padding: 0; background: var(--canvas); color: var(--ink); fo
 .workspace-ui .source-options { padding-block: 4px; }
 .source-option + .source-option { border-top: 1px solid var(--line); }
 .source-option-label { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 11px 0; cursor: pointer; }
-.workspace-ui .source-option-label input[type="radio"] { flex: none; width: 16px; height: 16px; min-height: 0; margin: 3px 0 0; padding: 0; accent-color: var(--brand); }
+.workspace-ui .source-option-label input:is([type="radio"], [type="checkbox"]) { flex: none; width: 16px; height: 16px; min-height: 0; margin: 3px 0 0; padding: 0; accent-color: var(--brand); }
 .source-option-label:has(input:disabled) { color: var(--muted); cursor: default; }
 .source-option-label .field-hint { display: block; margin: 2px 0 0; font-weight: 400; }
 .source-option-fields { display: none; padding: 0 0 12px; padding-inline-start: 26px; }

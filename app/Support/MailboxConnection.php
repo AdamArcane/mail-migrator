@@ -17,6 +17,11 @@ final class MailboxConnection
         return Schema::hasTable('mailbox_connections');
     }
 
+    public static function namesAvailable(): bool
+    {
+        return Schema::hasColumn('saved_destinations', 'display_name');
+    }
+
     public static function oauthHost(string $provider): ?string
     {
         return match ($provider) {
@@ -41,20 +46,37 @@ final class MailboxConnection
 
     public static function saved(): \Illuminate\Support\Collection
     {
+        $names = self::namesAvailable() ? ['saved_destinations.display_name'] : [];
+        $imapProfiles = DB::table('imap_source_profiles')->get(['id', 'name', 'host', 'security'])
+            ->groupBy(fn (object $profile) => strtolower($profile->host).':'.$profile->security);
+        $imapProfile = static function (object $mailbox) use ($imapProfiles): ?object {
+            $matches = $imapProfiles->get(strtolower($mailbox->host).':'.$mailbox->security);
+
+            return $matches?->count() === 1 ? $matches->first() : null;
+        };
         if (! self::available()) {
             return DB::table('saved_destinations')->orderBy('host')->orderBy('login')->get([
                 'id', 'host', 'login', DB::raw("'imap' AS provider"), DB::raw("'tls' AS security"), DB::raw('0 AS reconnect'),
-            ]);
+                ...$names,
+            ])->each(function (object $mailbox) use ($imapProfile): void {
+                $mailbox->label = $imapProfile($mailbox)?->name ?? SupportedSourceProviders::GENERIC_IMAP;
+            });
         }
         $providers = SupportedSourceProviders::labels();
+        $oauthLabels = SupportedSourceProviders::configuredOAuthLabels();
         return DB::table('saved_destinations')->leftJoin('mailbox_connections', 'mailbox_connections.id', '=', 'saved_destinations.connection_id')
             ->orderBy('saved_destinations.host')->orderBy('saved_destinations.login')
             ->select('saved_destinations.id', 'saved_destinations.host', 'saved_destinations.login',
                 'saved_destinations.provider', 'saved_destinations.security', 'saved_destinations.connection_id',
-                'mailbox_connections.subject', 'mailbox_connections.google_refresh_token_expires_at')
+                'mailbox_connections.subject', 'mailbox_connections.google_refresh_token_expires_at', ...$names)
             ->selectRaw('mailbox_connections.google_refresh_token IS NOT NULL AS google_can_refresh')
-            ->get()->each(function (object $mailbox) use ($providers): void {
-                $mailbox->label = $providers[$mailbox->provider] ?? 'OAuth';
+            ->get()->each(function (object $mailbox) use ($providers, $oauthLabels, $imapProfile): void {
+                $profile = $mailbox->provider === 'imap' ? $imapProfile($mailbox) : null;
+                $profileOption = $profile ? 'imap-'.$profile->id : null;
+                $mailbox->provider_option = isset($providers[$profileOption]) ? $profileOption : $mailbox->provider;
+                $mailbox->label = $mailbox->provider === 'imap'
+                    ? ($profile?->name ?? SupportedSourceProviders::GENERIC_IMAP)
+                    : ($oauthLabels[$mailbox->provider] ?? 'OAuth');
                 $mailbox->reconnect = $mailbox->provider !== 'imap' && (! GoogleCredentials::canRefresh($mailbox)
                     || self::oauthHost($mailbox->provider) !== $mailbox->host
                     || ! isset($providers[$mailbox->provider]));
@@ -66,7 +88,7 @@ final class MailboxConnection
         return $mailbox !== null && ($mailbox->provider === 'imap' || self::oauthUsable($mailbox));
     }
 
-    public static function save(object $mailbox): void
+    public static function save(object $mailbox, array $name = [], ?int $savedId = null): void
     {
         $imap = $mailbox->provider === 'imap';
         abort_unless($imap || GoogleCredentials::canRefresh($mailbox), 409, 'This authorization cannot be saved for future migrations.');
@@ -76,11 +98,19 @@ final class MailboxConnection
             ], ['login', 'host'], ['encrypted_password']);
             return;
         }
-        DB::table('saved_destinations')->upsert([
-            'host' => $mailbox->host, 'login' => $mailbox->login, 'provider' => $mailbox->provider, 'security' => $mailbox->security,
+        $credentials = [
             'encrypted_password' => $imap ? $mailbox->encrypted_password : null,
             'connection_id' => $imap ? null : $mailbox->id,
-        ], ['login', 'host', 'provider', 'security'], ['encrypted_password', 'connection_id']);
+        ];
+        if ($savedId !== null) {
+            abort_unless(DB::table('saved_destinations')->where('id', $savedId)->update($credentials + $name + [
+                'host' => $mailbox->host, 'login' => $mailbox->login, 'provider' => $mailbox->provider, 'security' => $mailbox->security,
+            ]) === 1, 404);
+            return;
+        }
+        DB::table('saved_destinations')->upsert([
+            'host' => $mailbox->host, 'login' => $mailbox->login, 'provider' => $mailbox->provider, 'security' => $mailbox->security,
+        ] + $credentials + $name, ['login', 'host', 'provider', 'security'], [...array_keys($credentials), ...array_keys($name)]);
     }
 
     public static function oauthUsable(?object $mailbox): bool

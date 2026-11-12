@@ -211,7 +211,7 @@
                                 @if ($savedDestinations->isNotEmpty())
                                     <optgroup label="Saved mailboxes">
                                         @foreach ($savedDestinations as $account)
-                                            <option value="saved:{{ $account->id }}" @disabled($account->reconnect ?? false) @selected($selectedDestination === 'saved:'.$account->id)>{{ $account->login }} · {{ $account->host }}{{ ($account->security ?? 'tls') === 'starttls' ? ' · STARTTLS' : '' }}{{ ($account->provider ?? 'imap') !== 'imap' ? ' · '.$account->label : '' }}{{ ($account->reconnect ?? false) ? ' · Reconnect required' : '' }}</option>
+                                            <option value="saved:{{ $account->id }}" @disabled($account->reconnect ?? false) @selected($selectedDestination === 'saved:'.$account->id)>{{ isset($account->display_name) ? $account->display_name.' · ' : '' }}{{ $account->login }} · {{ $account->host }}{{ ($account->security ?? 'tls') === 'starttls' ? ' · STARTTLS' : '' }}{{ ($account->provider ?? 'imap') !== 'imap' ? ' · '.$account->label : '' }}{{ ($account->reconnect ?? false) ? ' · Reconnect required' : '' }}</option>
                                         @endforeach
                                     </optgroup>
                                 @endif

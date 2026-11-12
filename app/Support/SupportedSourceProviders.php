@@ -9,11 +9,13 @@ use Illuminate\Support\Facades\DB;
 
 final class SupportedSourceProviders
 {
+    public const GENERIC_IMAP = 'Other email (IMAP)';
+
     // Only list providers with an implemented authorization handler.
     private const PROVIDERS = [
         'google' => ['name' => 'Google', 'controller' => GoogleConsentController::class],
         'microsoft' => ['name' => 'Microsoft 365 / Exchange Online', 'controller' => MicrosoftConsentController::class],
-        'imap' => ['name' => 'Other email (IMAP)', 'controller' => ImapSourceController::class],
+        'imap' => ['name' => self::GENERIC_IMAP, 'controller' => ImapSourceController::class],
     ];
 
     public static function labels(): array
@@ -38,5 +40,18 @@ final class SupportedSourceProviders
     public static function authorizer(string $provider): string
     {
         return str_starts_with($provider, 'imap-') ? ImapSourceController::class : self::PROVIDERS[$provider]['controller'];
+    }
+
+    public static function configuredOAuthLabels(): array
+    {
+        $labels = [
+            'google' => self::PROVIDERS['google']['name'],
+            'microsoft' => self::PROVIDERS['microsoft']['name'],
+        ];
+        foreach (DB::table('custom_oauth_sources')->get(['id', 'name']) as $profile) {
+            $labels[CustomOAuthSource::PREFIX.$profile->id] = $profile->name;
+        }
+
+        return $labels;
     }
 }

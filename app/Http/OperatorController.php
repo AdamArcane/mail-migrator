@@ -487,6 +487,7 @@ final class OperatorController
                     'updated_at' => $now,
                 ]);
             abort_unless($updated === 1, 409, 'This request needs a fresh source connection or has already started.');
+            abort_if($oauth !== null && MailboxConnection::find($oauth) === null, 409, 'The destination connection is unavailable.');
             if ($save) {
                 MailboxConnection::save((object) [
                     'host' => $scope['destination_host'], 'login' => $scope['destination'],
