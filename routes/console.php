@@ -621,8 +621,24 @@ Artisan::command('migrator:next-test', function (): void {
     }
 })->purpose('Find the next explicitly requested manual Google test');
 
-Artisan::command('migrator:test-scope {id}', function (): int {
-    $job = DB::table('migration_requests')->where('id', $this->argument('id'))
+Artisan::command('migrator:test-scope {id} {--monitor}', function (): int {
+    $id = $this->argument('id');
+    if ($this->option('monitor')) {
+        $job = MigrationMonitoring::due()->where('id', $id)->first();
+        if ($job === null) {
+            return 1;
+        }
+        $scope = MigrationMonitoring::scope($job);
+        if ($scope === null || ! TestJobScope::approved($scope) || ! SourceConnection::matchesScope($job, $scope)) {
+            MigrationMonitoring::unavailable($id, true);
+            $this->error('The approved follow-up scope is unavailable.');
+            return 1;
+        }
+        $this->line(json_encode($scope, JSON_THROW_ON_ERROR));
+        return 0;
+    }
+
+    $job = DB::table('migration_requests')->where('id', $id)
         ->where('start_policy', 'manual')->whereNull('archived_at')
         ->whereIn('status', ['awaiting_start', 'test_requested', 'preflight_requested', 'verify_requested'])->where('expires_at', '>', now())
         ->first();
@@ -644,7 +660,7 @@ Artisan::command('migrator:test-scope {id}', function (): int {
     $this->line(json_encode($scope, JSON_THROW_ON_ERROR));
 
     return 0;
-})->purpose('Read the immutable scope of an eligible Google test request');
+})->purpose('Read the approved scope of an eligible migration or follow-up pass');
 
 Artisan::command('migrator:test-source {id}', function (): int {
     $job = DB::table('migration_requests')->where('id', $this->argument('id'))

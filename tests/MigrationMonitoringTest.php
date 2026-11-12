@@ -3,6 +3,7 @@
 namespace Tests;
 
 use App\Support\MigrationAttempt;
+use App\Support\MailboxConnection;
 use App\Support\MigrationFollowUpSettings;
 use App\Support\MigrationMonitoring;
 use App\Support\TestInvitation;
@@ -62,8 +63,13 @@ final class MigrationMonitoringTest extends TestCase
     private function claim(object $job, int $exit = 0): string
     {
         $attempt = (string) Str::uuid();
+        $scope = json_encode(MigrationMonitoring::scope($job), JSON_THROW_ON_ERROR);
+        if ($exit === 0) {
+            $this->artisan('migrator:test-scope', ['id' => $job->id, '--monitor' => true])
+                ->expectsOutput($scope)->assertExitCode(0);
+        }
         $this->worker($job->id, $attempt, 'claim-monitor', [
-            '--scope-hash' => hash('sha256', json_encode(MigrationMonitoring::scope($job))),
+            '--scope-hash' => hash('sha256', $scope),
         ], $exit);
 
         return $attempt;
@@ -199,11 +205,15 @@ final class MigrationMonitoringTest extends TestCase
         $id = TestInvitation::issue('manual', true)['id'];
         $scope = ['source' => 'source@example.com', 'destination' => 'dest@example.com',
             'destination_host' => 'mx.example.com', 'managed_destination' => true, 'folders' => ['INBOX']];
+        $source = MailboxConnection::create([
+            'provider' => 'google', 'host' => 'imap.gmail.com', 'login' => $scope['source'], 'security' => 'tls',
+            'google_token' => Crypt::encryptString('fixture-access'), 'google_token_expires_at' => now()->addHours(2),
+            'google_refresh_token' => Crypt::encryptString('fixture-refresh'),
+        ]);
         DB::table('migration_requests')->where('id', $id)->update([
             'status' => 'test_requested', 'test_job_scope' => json_encode($scope, JSON_THROW_ON_ERROR),
             'expected_source_email' => $scope['source'], 'google_authorized_email' => $scope['source'],
-            'google_connection_id' => (string) Str::uuid(), 'google_token' => Crypt::encryptString('fixture-access'),
-            'google_token_expires_at' => now()->addHours(2), 'google_refresh_token' => Crypt::encryptString('fixture-refresh'),
+            'google_connection_id' => (string) Str::uuid(), 'source_mailbox_id' => $source->id, 'operator_source' => true,
             'destination_password' => Crypt::encryptString('destination-fixture'),
             'expires_at' => now()->addMinutes(5), 'monitoring_hours' => 1,
         ]);
@@ -212,8 +222,11 @@ final class MigrationMonitoringTest extends TestCase
         $this->worker($id, $copy, 'succeeded', ['--copied' => '0', '--skipped' => '0', '--rerun-copied' => '0']);
 
         $this->travel(1)->hour();
+        $rotated = Crypt::encryptString('fixture-rotated-access');
+        DB::table('mailbox_connections')->where('id', $source->id)->update(['google_token' => $rotated]);
         $this->artisan('migrator:next-test')->expectsOutput($id)->assertExitCode(0);
         $attempt = $this->claim($this->job($id));
+        $this->assertSame($rotated, $this->job($id)->google_token);
         $this->worker($id, $attempt, 'renew-token');
         $this->worker($id, $attempt, 'failed', ['--reason' => 'copy_failed']);
         $this->assertDatabaseHas('migration_requests', ['id' => $id, 'status' => 'test_succeeded',

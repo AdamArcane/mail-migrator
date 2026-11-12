@@ -97,7 +97,7 @@ final class SourceConnection
                 throw new TokenRefreshFailure(true, 'Mailbox');
             }
             if ($job->google_token !== $mailbox->google_token) {
-                $query->where('google_token', $job->google_token)->update([
+                (clone $query)->where('google_token', $job->google_token)->update([
                     'google_token' => $mailbox->google_token, 'google_token_expires_at' => $mailbox->google_token_expires_at,
                 ]);
             }

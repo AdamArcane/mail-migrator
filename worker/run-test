@@ -44,7 +44,9 @@ dest_port=993
 dest_security=tls
 folders=(Arcane-IMAP-Test)
 managed=false
-if ! scope=$(bash bin/console migrator:test-scope "$request_id" </dev/null); then
+scope_options=()
+if [[ "$monitoring" == true ]]; then scope_options+=(--monitor); fi
+if ! scope=$(bash bin/console migrator:test-scope "$request_id" "${scope_options[@]}" </dev/null); then
     if [[ "$monitoring" == true ]]; then exit 0; fi
     exit 1
 fi
