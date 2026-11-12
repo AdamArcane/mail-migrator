@@ -29,10 +29,10 @@
 <div class="preflight-ready">
     <p><strong>{{ $monitoringLabel }}</strong></p>
     @if ($monitoringOpen && $job->monitoring_ends_at !== null)
-        <p>Monitoring window ends {{ $job->monitoring_ends_at }} UTC.</p>
+        <p>Monitoring window ends <x-display-date :value="$job->monitoring_ends_at" />.</p>
     @endif
     <p>{{ number_format($job->monitoring_copied) }} {{ $job->monitoring_ends_at === null ? 'copied on rerun' : 'copied during monitoring' }}
-        @if ($job->monitoring_checked_at) · Last successful check {{ $job->monitoring_checked_at }} UTC @endif
+        @if ($job->monitoring_checked_at) · Last successful check <x-display-date :value="$job->monitoring_checked_at" /> @endif
     </p>
     @if ($monitoringError)<p role="status">{{ $monitoringError }}</p>@endif
     @if (! $job->archived_at && in_array($job->monitoring_status, ['active', 'rerun'], true))

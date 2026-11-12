@@ -1,5 +1,6 @@
+@php($workspaceTheme = auth()->user()?->preferences['theme'] ?? null)
 <!doctype html>
-<html lang="en" data-theme="system">
+<html lang="en" data-theme="{{ $workspaceTheme ?? 'system' }}" @if($workspaceTheme === null) data-theme-fallback @endif>
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -19,7 +20,7 @@
     <nav id="workspace-navigation" class="workspace-navigation" aria-label="Main navigation">
             @foreach ([['operator.overview', 'Overview', 'overview', 'dashboard'], ['operator.index', 'Migrations', 'migrations', 'arrows-exchange'], ['operator.destinations', 'Mailboxes', 'destinations', 'inbox'], ['admin.settings', 'Settings', 'settings', 'settings']] as [$route, $label, $section, $icon])
                 @continue($section === 'settings' && auth()->user()?->role !== 'admin')
-                @php($selected = match ($section) { 'overview' => request()->routeIs('operator.overview'), 'destinations' => request()->routeIs('operator.destinations*', 'operator.mailbox.saved'), 'settings' => request()->routeIs('admin.*'), default => request()->routeIs('operator.*') && !request()->routeIs('operator.overview', 'operator.destinations*', 'operator.mailbox.saved') })
+                @php($selected = match ($section) { 'overview' => request()->routeIs('operator.overview'), 'destinations' => request()->routeIs('operator.destinations*', 'operator.mailbox.saved'), 'settings' => request()->routeIs('admin.*'), default => request()->routeIs('operator.*') && !request()->routeIs('operator.overview', 'operator.destinations*', 'operator.mailbox.saved', 'operator.preferences') })
                 <a href="{{ route($route, absolute: false) }}" @if($selected) aria-current="page" @endif><x-tabler-icon :name="$icon" :size="20" />{{ $label }}</a>
             @endforeach
     </nav>
@@ -30,7 +31,7 @@
                 <div class="account-identity">
                     <span class="account-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr($operator->email, 0, 1)) }}</span>
                     <div class="account-details">
-                        <strong title="{{ $operator->email }}">{{ $operator->email }}</strong>
+                        <a href="{{ route('operator.preferences', absolute: false) }}" title="Preferences for {{ $operator->email }}" @if(request()->routeIs('operator.preferences')) aria-current="page" @endif>{{ $operator->email }}</a>
                         <span>{{ ucfirst($operator->role) }}</span>
                     </div>
                     <form method="post" action="{{ route('logout', absolute: false) }}">
@@ -38,15 +39,6 @@
                         <button class="account-logout" type="submit" aria-label="Sign out" title="Sign out"><x-tabler-icon name="logout" /></button>
                     </form>
                 </div>
-                <fieldset class="theme-switcher" hidden>
-                    <legend class="visually-hidden">Appearance</legend>
-                    @foreach (['light' => 'sun', 'dark' => 'moon', 'system' => 'device-desktop'] as $theme => $icon)
-                        <label>
-                            <input class="visually-hidden" type="radio" name="workspace-theme" value="{{ $theme }}" @checked($theme === 'system')>
-                            <span><x-tabler-icon :name="$icon" :size="14" />{{ ucfirst($theme) }}</span>
-                        </label>
-                    @endforeach
-                </fieldset>
             </div>
         @endauth
         @unless(app()->environment('production'))

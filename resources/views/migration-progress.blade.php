@@ -89,7 +89,7 @@
             <progress aria-label="{{ $label }}"></progress>
         @endif
         @if (! $compact && $phase === 'rerun' && $running)<p>Copy finished. Checking that no additional copies are needed.</p>@endif
-        @if (! $compact && $progress?->progress_updated_at && $running)<p class="progress-note">Last progress update {{ $progress->progress_updated_at }} UTC</p>@endif
+        @if (! $compact && $progress?->progress_updated_at && $running)<p class="progress-note">Last progress update <x-display-date :value="$progress->progress_updated_at" /></p>@endif
     @endif
     @if ($showMonitoring)
         @include('migration-monitoring')

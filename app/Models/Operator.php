@@ -9,6 +9,6 @@ final class Operator extends Authenticatable
     protected $hidden = ['password', 'session_version'];
     protected function casts(): array
     {
-        return ['password' => 'hashed', 'enabled' => 'boolean'];
+        return ['password' => 'hashed', 'enabled' => 'boolean', 'preferences' => 'array'];
     }
 }

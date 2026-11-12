@@ -54,17 +54,23 @@
     <section class="operator-card form-card settings-section">
         <h2>Test delivery</h2><p>Send a test using the saved mail server and recipients. You can test while alerts are disabled.</p>
         <form method="post" action="{{ route('admin.notifications.test', absolute: false) }}">@csrf<button type="submit" @disabled(! $configured)>Send test email</button></form>
-        <p class="field-hint">{{ $settings['last_checked_at'] ? 'Monitoring last checked '.$settings['last_checked_at'].' UTC.' : 'Monitoring has not checked this configuration yet.' }}</p>
+        <p class="field-hint">
+            @if ($settings['last_checked_at'])
+                Monitoring last checked <x-display-date :value="$settings['last_checked_at']" />.
+            @else
+                Monitoring has not checked this configuration yet.
+            @endif
+        </p>
     </section>
     <section class="operator-card settings-section">
         <div class="card-heading"><h2>Recent email delivery</h2></div>
-        <div class="table-wrap"><table><thead><tr><th>Notification</th><th>Status</th><th>Last attempt (UTC)</th></tr></thead><tbody>
+        <div class="table-wrap"><table><thead><tr><th>Notification</th><th>Status</th><th>Last attempt</th></tr></thead><tbody>
             @forelse ($deliveries as $delivery)
                 <tr><td>{{ $delivery->subject }}</td><td>{{ match ($delivery->status) {
                     'pending' => 'Waiting to send', 'sending' => 'Sending', 'sent' => 'Accepted by mail server',
                     'failed' => $delivery->next_attempt_at ? 'Delivery failed · retry scheduled' : 'Delivery failed · check email settings',
                     'cancelled' => 'Cancelled', default => 'Pending',
-                } }}</td><td>{{ $delivery->last_attempt_at ?? '—' }}</td></tr>
+                } }}</td><td><x-display-date :value="$delivery->last_attempt_at" /></td></tr>
             @empty<tr><td colspan="3">No emails have been attempted yet.</td></tr>@endforelse
         </tbody></table></div>
     </section>

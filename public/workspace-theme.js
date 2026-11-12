@@ -1,37 +1,19 @@
 (() => {
     const root = document.documentElement;
-    const storageKey = 'arcane-workspace-theme';
-    const themes = ['light', 'dark', 'system'];
+    if (!root.hasAttribute('data-theme-fallback')) return;
+
+    // Keep the previous browser preference until an operator saves their own.
     let preference;
-
     try {
-        preference = localStorage.getItem(storageKey);
+        preference = localStorage.getItem('arcane-workspace-theme');
     } catch {
-        // The theme still works for this page if storage is unavailable.
+        return;
     }
-    root.dataset.theme = themes.includes(preference) ? preference : 'system';
+    if (!['light', 'dark', 'system'].includes(preference)) return;
 
+    root.dataset.theme = preference;
     document.addEventListener('DOMContentLoaded', () => {
-        const switcher = document.querySelector('.theme-switcher');
-        if (!switcher) return;
-
-        function selectTheme(theme) {
-            root.dataset.theme = themes.includes(theme) ? theme : 'system';
-            switcher.querySelector(`input[value="${root.dataset.theme}"]`).checked = true;
-        }
-
-        selectTheme(root.dataset.theme);
-        switcher.hidden = false;
-        switcher.addEventListener('change', (event) => {
-            selectTheme(event.target.value);
-            try {
-                localStorage.setItem(storageKey, root.dataset.theme);
-            } catch {
-                // Keep the selected theme for the current page.
-            }
-        });
-        window.addEventListener('storage', (event) => {
-            if (event.key === storageKey || event.key === null) selectTheme(event.newValue);
-        });
+        const theme = document.querySelector('select[data-theme-fallback]');
+        if (theme) theme.value = preference;
     });
 })();

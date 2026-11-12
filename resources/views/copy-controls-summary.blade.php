@@ -1,5 +1,5 @@
 @if (($copyScope['date_from'] ?? null) || ($copyScope['date_through'] ?? null))
-    <p><strong>Message dates:</strong> {{ $copyScope['date_from'] ?? 'Any' }} through {{ $copyScope['date_through'] ?? 'Any' }}</p>
+    <p><strong>Message dates:</strong> <x-display-date :value="$copyScope['date_from'] ?? null" :date-only="true" empty="Any" /> through <x-display-date :value="$copyScope['date_through'] ?? null" :date-only="true" empty="Any" /></p>
 @endif
 @if (! empty($copyScope['folder_mapping']))
     <p><strong>Folder mapping:</strong> @foreach ($copyScope['folder_mapping'] as $source => $target){{ \App\Support\SourceFolders::displayName($source) }} → {{ \App\Support\SourceFolders::displayName($target) }}@if (! $loop->last), @endif @endforeach</p>

@@ -47,7 +47,7 @@
             <p class="field-hint">New mail will be copied for {{ $job->monitoring_hours }} {{ $job->monitoring_hours === 1 ? 'hour' : 'hours' }} after the migration completes.</p>
         @endif
         @if ($job->archived_at)
-            <p class="notice notice-action" role="status">Archived {{ $job->archived_at }} UTC · read-only</p>
+            <p class="notice notice-action" role="status">Archived <x-display-date :value="$job->archived_at" /> · read-only</p>
         @endif
         @if ($credentialError)<p class="notice notice-action" role="alert">{{ $credentialError }}</p>@endif
         @foreach (['retry', 'retry_source', 'retry_destination'] as $field)
@@ -116,7 +116,7 @@
                     @if ($destinationOAuth)
                         <p><strong>Destination OAuth renewal:</strong> {{ ($checkedLimits['destination_renewable'] ?? false) ? 'Available' : 'Unavailable' }}</p>
                     @endif
-                    <p>Checked {{ $preflight->finished_at }} UTC · Valid until {{ $preflight->valid_until }} UTC</p>
+                    <p>Checked <x-display-date :value="$preflight->finished_at" /> · Valid until <x-display-date :value="$preflight->valid_until" /></p>
                     <p>New mail may change the estimate. Destination storage quota has not been checked.</p>
                     @if ($resolvedPlan)
                         <details class="preflight-folder-plan">
@@ -384,7 +384,7 @@
         <p class="field-hint">Recent invitation connection attempts. Only the server, connection type and safe result are saved; passwords and server responses are never shown here.</p>
         @foreach ($connectionEvents as $event)
             <div class="connection-check">
-                <p><strong>{{ $event->outcome === 'connected' ? 'Connected' : 'Failed' }}</strong> · {{ $event->created_at }} UTC</p>
+                <p><strong>{{ $event->outcome === 'connected' ? 'Connected' : 'Failed' }}</strong> · <x-display-date :value="$event->created_at" /></p>
                 <p>{{ $event->host }} · {{ strtoupper($event->security) }} · Port {{ $event->port }}</p>
                 @if ($event->outcome === 'failed')<p>{{ \App\Support\SourceConnectionDiagnostic::guidance($event->reason) }}</p>@endif
             </div>
@@ -397,12 +397,12 @@
             @forelse ($attempts as $attempt)
                 @php($attemptScope = \App\Support\TestJobScope::decode($attempt->scope))
                 <article class="migration-history-entry">
-                    <p><strong>{{ match ($attempt->kind) { 'preflight' => 'Preflight: ', 'verify' => 'Verify only: ', 'monitor' => 'Catch-up: ', 'monitor_final' => 'Final catch-up: ', 'monitor_manual' => 'Manual rerun: ', default => '' } }}{{ ucfirst($attempt->status) }}</strong> · Started {{ $attempt->started_at }} UTC</p>
+                    <p><strong>{{ match ($attempt->kind) { 'preflight' => 'Preflight: ', 'verify' => 'Verify only: ', 'monitor' => 'Catch-up: ', 'monitor_final' => 'Final catch-up: ', 'monitor_manual' => 'Manual rerun: ', default => '' } }}{{ ucfirst($attempt->status) }}</strong> · Started <x-display-date :value="$attempt->started_at" /></p>
                     @if (in_array($attempt->status, ['running', 'pausing', 'cancelling'], true) && $attempt->phase)
                         <p>Current step: {{ ['login' => 'Checking connections', 'preview' => 'Previewing migration', 'copy' => 'Copying messages', 'rerun' => 'Verifying migration', 'verify' => 'Checking for missing messages'][$attempt->phase] ?? 'Working' }}</p>
-                        <p>Last activity {{ $attempt->last_heartbeat_at }} UTC · Runtime limit {{ $attempt->hard_deadline_at }} UTC</p>
+                        <p>Last activity <x-display-date :value="$attempt->last_heartbeat_at" /> · Runtime limit <x-display-date :value="$attempt->hard_deadline_at" /></p>
                     @endif
-                    @if ($attempt->finished_at)<p>Finished {{ $attempt->finished_at }} UTC</p>@endif
+                    @if ($attempt->finished_at)<p>Finished <x-display-date :value="$attempt->finished_at" /></p>@endif
                     @if ($attempt->kind === 'copy' && in_array($attempt->status, ['pausing', 'paused', 'cancelling', 'cancelled'], true))
                         <p>Last reported copied: {{ number_format($attempt->messages_copied_progress) }} (partial count; final total unavailable).</p>
                     @endif

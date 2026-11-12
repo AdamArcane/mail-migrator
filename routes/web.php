@@ -5,6 +5,7 @@ use App\Http\GoogleConsentController;
 use App\Http\ImapSourceController;
 use App\Http\EmbeddedInvitationController;
 use App\Http\OperatorController;
+use App\Http\OperatorPreferencesController;
 use App\Http\AdminSettingsController;
 use Illuminate\Support\Facades\Route;
 
@@ -47,6 +48,8 @@ Route::post('/operator/logout', [App\Http\OperatorAuthController::class, 'logout
 
 Route::middleware(App\Http\OperatorSession::class)->group(function (): void {
 Route::get('/operator/overview', [OperatorController::class, 'overview'])->name('operator.overview');
+Route::get('/operator/preferences', [OperatorPreferencesController::class, 'edit'])->name('operator.preferences');
+Route::post('/operator/preferences', [OperatorPreferencesController::class, 'update'])->name('operator.preferences.save');
 Route::get('/operator', [OperatorController::class, 'index'])->name('operator.index');
 Route::get('/operator/archived', [OperatorController::class, 'index'])->name('operator.archived');
 Route::get('/operator/settings/users', [App\Http\OperatorUsersController::class, 'index'])->name('admin.users');
