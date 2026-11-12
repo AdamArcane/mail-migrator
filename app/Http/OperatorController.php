@@ -5,6 +5,9 @@ namespace App\Http;
 use App\Support\GoogleImapFolders;
 use App\Support\CopyControls;
 use App\Support\MigrationDestination;
+use App\Support\MigrationMonitoring;
+use App\Support\MigrationCredentialRetention;
+use App\Support\MigrationFollowUpSettings;
 use App\Support\MigrationRetry;
 use App\Support\MigrationVerification;
 use App\Support\MailboxConnection;
@@ -48,7 +51,7 @@ final class OperatorController
         return response()->view('operator', [
             'jobs' => $query->latest('created_at')->orderBy('id')->select([
                     'id', 'name', 'status', 'start_policy', 'archived_at', 'expires_at', 'google_token_expires_at', 'google_authorized_email', 'expected_source_email', 'google_refresh_token_expires_at', ...$this->operatorSourceColumns(), 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login',
-                    'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'test_failure_reason',
+                    'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'test_failure_reason', 'monitoring_status',
                 ])->addSelect(['verified_missing' => DB::table('migration_attempts')->select('messages_total')
                     ->whereColumn('migration_attempts.id', 'migration_requests.active_attempt_id')->where('kind', 'verify')->where('status', 'succeeded')])
                 ->selectRaw('operator_invitation_token IS NOT NULL AS has_operator_links')
@@ -103,7 +106,8 @@ final class OperatorController
             ->select([
                 'id', 'name', 'status', 'start_policy', 'archived_at', 'expires_at', 'google_authorized_email', 'google_oauth',
                 'google_token_expires_at', 'test_job_scope', 'test_failure_reason', 'expected_source_email', 'auto_start_after_preflight',
-                'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'google_refresh_token_expires_at', ...$this->operatorSourceColumns(), 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login', 'cancel_requested_at', 'cancelled_at', 'recipient_note',
+                'test_messages_copied', 'test_messages_skipped', 'test_rerun_copied', 'google_refresh_token_expires_at', ...$this->operatorSourceColumns(), 'source_provider', 'imap_host', 'imap_port', 'imap_security', 'imap_login', 'cancel_requested_at', 'cancelled_at', 'recipient_note', 'monitoring_hours', 'monitoring_status',
+                'monitoring_ends_at', 'monitoring_attempt_id', 'monitoring_checked_at', 'monitoring_copied', 'monitoring_failure', 'credentials_retained_until',
             ])->selectRaw('operator_invitation_token IS NOT NULL AS has_operator_links')
                 ->selectRaw('google_refresh_token IS NOT NULL AS google_can_refresh')->selectRaw('imap_password IS NOT NULL AS imap_has_password')->first();
         abort_if($job === null, 404);
@@ -144,11 +148,20 @@ final class OperatorController
         $preflight = DB::table('migration_attempts')->where('id', $preflightJob->active_attempt_id)
             ->where('request_id', $id)->where('kind', 'preflight')->first();
 
+        $retainedScope = $job->status === 'test_succeeded' && isset($job->credentials_retained_until)
+            && Carbon::parse($job->credentials_retained_until)->isFuture() && ! $job->archived_at
+            && ! in_array($job->monitoring_status, MigrationMonitoring::OPEN, true)
+                ? MigrationMonitoring::scope($preflightJob) : null;
+
         return response()->view('operator-setup', [
             'progress' => \App\Support\MigrationProgress::forRequest($id),
             'attempts' => DB::table('migration_attempts')->where('request_id', $id)->orderByDesc('started_at')->get(),
             'connectionEvents' => DB::table('source_connection_events')->where('request_id', $id)->latest('created_at')->orderByDesc('id')->limit(10)->get(),
             'job' => $job,
+            'followUpSettings' => MigrationFollowUpSettings::get(),
+            'canStartFollowUp' => $enabled && $retainedScope !== null && MigrationCredentialRetention::usable($preflightJob, $retainedScope),
+            'monitoringAttemptKind' => $job->monitoring_attempt_id === null ? null : DB::table('migration_attempts')
+                ->where('request_id', $id)->where('id', $job->monitoring_attempt_id)->value('kind'),
             'retryScope' => $retryScope,
             'savedRetryScope' => $savedRetryScope,
             'retrySourceMatches' => $savedRetryScope === null || SourceConnection::matchesScope($preflightJob, $savedRetryScope),
@@ -262,7 +275,7 @@ final class OperatorController
     {
         $this->authorize($request);
         $job = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
-            ->first(['id', 'name', 'status', 'archived_at']);
+            ->first(['id', 'name', 'status', 'archived_at', 'monitoring_status']);
         abort_if($job === null, 404);
         abort_unless(\App\Support\MigrationRecord::canArchiveOrDelete($job), 409,
             'Wait for the active transfer to stop before deleting this migration.');
@@ -352,6 +365,7 @@ final class OperatorController
         $input = $request->validate([
             'destination' => ['required', 'string', Rule::in(['new', ...array_keys($destinations), ...$saved->keys()->all(), ...array_keys($connected)])],
             'save_destination' => ['sometimes', 'boolean'],
+            'monitoring_hours' => ['nullable', 'integer', 'min:1', 'max:'.MigrationFollowUpSettings::get()['max_monitoring_hours']],
             'folders' => ['required', 'array', 'list', 'min:1', 'max:'.SourceFolders::MAX_SELECTION],
             'folders.*' => ['bail', 'required', 'string', 'distinct:strict', function ($attribute, string $value, $fail) use ($selectable): void {
                 if (! isset($selectable[$value])) {
@@ -430,11 +444,23 @@ final class OperatorController
                 abort_if($encrypted === null, 409, 'This saved mailbox is unavailable.');
             }
         }
+        $monitoringHours = $input['monitoring_hours'] ?? ($retryScope === null ? null : $connection->monitoring_hours);
+        if ($monitoringHours !== null && ((! SourceConnection::isImap($connection) && ! SourceConnection::canRefresh($connection))
+            || ($oauth !== null && ! \App\Support\GoogleCredentials::canRefresh($credential)))) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'monitoring_hours' => 'Reconnect the mailbox with renewable authorization to enable monitoring.',
+            ]);
+        }
+        if ($monitoringHours !== null && $encrypted === null && $oauth === null) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'monitoring_hours' => 'Choose a saved, connected, or new destination to enable monitoring.',
+            ]);
+        }
         $save = $adding && ($input['save_destination'] ?? false);
         $draftId = $vmOverride || isset($connected[$input['destination']]) ? $draft->id : null;
         $preflight = isset($scope['folder_tree']) || (bool) config('migrator.preflight_required', true);
         $autoStart = $preflight && $request->boolean('auto_start_after_preflight');
-        DB::transaction(function () use ($id, $connection, $scope, $encrypted, $save, $preflight, $autoStart, $oauth, $security, $draftId): void {
+        DB::transaction(function () use ($id, $connection, $scope, $encrypted, $save, $preflight, $autoStart, $oauth, $security, $draftId, $monitoringHours): void {
             $now = now();
             $eligible = $this->readyToStart($id, $now)
                 ->where('google_token', $connection->google_token)->where('imap_password', $connection->imap_password)->where('google_connection_id', $connection->google_connection_id)
@@ -449,6 +475,7 @@ final class OperatorController
                     'destination_password' => $encrypted,
                     'status' => $preflight ? 'preflight_requested' : 'test_requested',
                     'auto_start_after_preflight' => $autoStart,
+                    'monitoring_hours' => $monitoringHours,
                     'approved_preflight_id' => null,
                     'queued_at' => $now,
                     'updated_at' => $now,
@@ -531,6 +558,29 @@ final class OperatorController
         abort_unless(\App\Support\MigrationCancellation::request($id), 409,
             'This migration is no longer eligible for cancellation. Refresh its details.');
         $request->session()->flash('operator_notice', 'Cancellation recorded. Running work must stop before this migration can be resumed.');
+        return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
+    }
+
+    public function startFollowUp(Request $request, string $id): RedirectResponse
+    {
+        $this->authorize($request);
+        abort_unless(config('migrator.start_policy') === 'manual', 409);
+        $input = $request->validate([
+            'follow_up' => ['required', Rule::in(['rerun', 'monitor'])],
+            'monitoring_hours' => ['exclude_unless:follow_up,monitor', 'required', 'integer', 'min:1',
+                'max:'.MigrationFollowUpSettings::get()['max_monitoring_hours']],
+        ]);
+        abort_unless(MigrationMonitoring::start($id, $input['monitoring_hours'] ?? null), 409,
+            'Retained mailbox access is unavailable, or follow-up work is already scheduled.');
+
+        return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
+    }
+
+    public function stopMonitoring(Request $request, string $id): RedirectResponse
+    {
+        $this->authorize($request);
+        abort_unless(MigrationMonitoring::stop($id), 409, 'This migration has no active monitoring window.');
+
         return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
     }
 

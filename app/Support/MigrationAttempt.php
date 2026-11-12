@@ -6,12 +6,12 @@ use Illuminate\Support\Facades\DB;
 
 final class MigrationAttempt
 {
-    public static function record(string $id, string $requestId, ?array $limits = null, string $kind = 'copy', ?array $plan = null): void
+    public static function record(string $id, string $requestId, ?array $limits = null, string $kind = 'copy', ?array $plan = null, ?array $scope = null): void
     {
         $request = DB::table('migration_requests')->where('id', $requestId)->first();
         $limits ??= WorkerLimits::forRequest($request);
         $hardDeadline = now()->addSeconds($limits['max_seconds']);
-        $scope = $request->test_job_scope;
+        $scope = $scope === null ? $request->test_job_scope : json_encode($scope, JSON_THROW_ON_ERROR);
         if ($plan !== null) {
             $data = TestJobScope::decode($scope);
             $data['resolved_folder_plan'] = $plan;
@@ -26,7 +26,9 @@ final class MigrationAttempt
             'deadline_at' => now()->addSeconds(min(WorkerLimits::LEASE_SECONDS, $limits['max_seconds'])),
             'last_heartbeat_at' => now(),
         ]);
-        DB::table('migration_requests')->where('id', $requestId)->update(['active_attempt_id' => $id]);
+        if (! in_array($kind, MigrationMonitoring::KINDS, true)) {
+            DB::table('migration_requests')->where('id', $requestId)->update(['active_attempt_id' => $id]);
+        }
     }
 
     public static function live(string $id, string $requestId): \Illuminate\Database\Query\Builder
@@ -34,11 +36,16 @@ final class MigrationAttempt
         return DB::table('migration_attempts')->where('id', $id)->where('request_id', $requestId)
             ->where('status', 'running')->where('deadline_at', '>', now())->where('hard_deadline_at', '>', now())
             ->whereExists(fn ($request) => $request->selectRaw('1')->from('migration_requests')
-                ->where('migration_requests.id', $requestId)->whereNull('migration_requests.archived_at')->where('active_attempt_id', $id)
+                ->where('migration_requests.id', $requestId)->whereNull('migration_requests.archived_at')
                 ->where(fn ($mode) => $mode
-                    ->where(fn ($copy) => $copy->where('migration_requests.status', 'test_running')->where('migration_attempts.kind', 'copy'))
-                    ->orWhere(fn ($check) => $check->where('migration_requests.status', 'preflight_running')->where('migration_attempts.kind', 'preflight'))
-                    ->orWhere(fn ($verify) => $verify->where('migration_requests.status', 'verify_running')->where('migration_attempts.kind', 'verify')))->where('expires_at', '>', now())
+                    ->where(fn ($initial) => $initial->where('active_attempt_id', $id)->where('expires_at', '>', now())
+                        ->where(fn ($kind) => $kind
+                            ->where(fn ($copy) => $copy->where('migration_requests.status', 'test_running')->where('migration_attempts.kind', 'copy'))
+                            ->orWhere(fn ($check) => $check->where('migration_requests.status', 'preflight_running')->where('migration_attempts.kind', 'preflight'))
+                            ->orWhere(fn ($verify) => $verify->where('migration_requests.status', 'verify_running')->where('migration_attempts.kind', 'verify'))))
+                    ->orWhere(fn ($monitor) => $monitor->where('monitoring_attempt_id', $id)
+                        ->where('migration_requests.status', 'test_succeeded')->whereIn('monitoring_status', MigrationMonitoring::OPEN)
+                        ->whereIn('migration_attempts.kind', MigrationMonitoring::KINDS)))
                 ->where(fn ($source) => $source->where('google_oauth', false)->orWhereColumn('expected_source_email', 'google_authorized_email'))
                 ->where(fn ($connection) => $connection
                     ->whereColumn('google_connection_id', 'migration_attempts.connection_id')
@@ -66,6 +73,10 @@ final class MigrationAttempt
             $attempts = DB::table('migration_attempts')->where('status', 'running')
                 ->where('deadline_at', '<=', now())->get();
             foreach ($attempts as $attempt) {
+                if (in_array($attempt->kind, MigrationMonitoring::KINDS, true)) {
+                    MigrationMonitoring::finish($attempt, null, 'interrupted');
+                    continue;
+                }
                 $job = DB::table('migration_requests')->where('id', $attempt->request_id)->where('active_attempt_id', $attempt->id)->first();
                 DB::table('migration_requests')->where('id', $attempt->request_id)
                     ->where('active_attempt_id', $attempt->id)->whereIn('status', ['test_running', 'preflight_running', 'verify_running'])->update(SourceConnection::afterFailure($job) + [

@@ -5,6 +5,9 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use App\Support\MigrationAttempt;
+use App\Support\MigrationMonitoring;
+use App\Support\MigrationCredentialRetention;
+use App\Support\MigrationFollowUpSettings;
 use App\Support\MigrationVerification;
 use App\Support\MailboxConnection;
 use App\Support\TestFailure;
@@ -92,11 +95,11 @@ Artisan::command('migrator:start {id}', function (): int {
 
 Artisan::command('migrator:revoke {id}', function (): int {
     $now = now();
-    $updated = DB::table('migration_requests')
+    $updated = MigrationMonitoring::withoutOpenMonitoring(DB::table('migration_requests'))
         ->where('id', $this->argument('id'))
         ->whereNull('archived_at')
         ->where('expires_at', '>', $now)
-        ->update(SourceConnection::clear() + [
+        ->update(MigrationCredentialRetention::release() + [
             'expires_at' => $now,
             'operator_invitation_token' => null,
             'google_state_hash' => null,
@@ -123,6 +126,32 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
     if (! preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D', $workerAttempt)) {
         $this->error('A valid worker attempt UUID is required.');
         return 1;
+    }
+    $id = $this->argument('id');
+    $monitorClaim = $action === 'claim-monitor';
+    $monitorRenewal = in_array($action, ['renew-token', 'renew-destination'], true)
+        && MigrationAttempt::live($workerAttempt, $id)->whereIn('kind', MigrationMonitoring::KINDS)->exists();
+    if ($monitorClaim) {
+        try {
+            $job = MigrationMonitoring::due()->where('id', $id)->first();
+            if ($job === null) {
+                return 1;
+            }
+            app(SourceConnection::class)->fresh($id, monitoring: true);
+            $destination = isset($job->destination_mailbox_id) ? MailboxConnection::fresh($job->destination_mailbox_id) : null;
+        } catch (TokenRefreshFailure $error) {
+            MigrationMonitoring::unavailable($id, $error->permanent);
+            return 1;
+        }
+        $credentials = DB::transaction(fn () => MigrationMonitoring::claim(
+            $id, $workerAttempt, (string) $this->option('scope-hash'), $destination));
+        if ($credentials === null) {
+            return 1;
+        }
+        foreach ($credentials as $secret) {
+            $this->output->writeln($secret, \Symfony\Component\Console\Output\OutputInterface::OUTPUT_RAW);
+        }
+        return 0;
     }
     $reason = $this->option('reason');
     if ($reason !== null && ($action !== 'failed' || TestFailure::tryFrom($reason) === null)) {
@@ -173,7 +202,7 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             }
         }
         try {
-            app(SourceConnection::class)->fresh($this->argument('id'), $action === 'renew-token' ? $workerAttempt : null);
+            app(SourceConnection::class)->fresh($this->argument('id'), $action === 'renew-token' ? $workerAttempt : null, $monitorRenewal);
         } catch (TokenRefreshFailure $error) {
             $this->error($error->getMessage());
             return 1;
@@ -181,13 +210,15 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
     }
     $destination = null;
     if (in_array($action, ['claim-queued-google', 'claim-preflight-google', 'claim-verify', 'renew-destination'], true)) {
-        $query = DB::table('migration_requests')->where('id', $this->argument('id'))
-            ->whereNull('archived_at')->where('expires_at', '>', now());
+        $query = $monitorRenewal ? MigrationMonitoring::authorized($id, $workerAttempt)
+            : DB::table('migration_requests')->where('id', $id)->whereNull('archived_at')->where('expires_at', '>', now());
         if ($action === 'renew-destination') {
             if (! MigrationAttempt::live($workerAttempt, $this->argument('id'))->exists()) {
                 return 1;
             }
-            $query->where('active_attempt_id', $workerAttempt);
+            if (! $monitorRenewal) {
+                $query->where('active_attempt_id', $workerAttempt);
+            }
         } else {
             $query->where('status', $claimStatus);
         }
@@ -283,9 +314,10 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                 $plan = $activeScope['resolved_folder_plan'] ?? null;
                 if ($plan !== null) $limits['resolved_folder_plan'] = $plan;
                 $limits['folders'] = $activeScope['folders'] ?? [];
-                $this->line(json_encode($limits + ['hard_deadline' => strtotime($active->hard_deadline_at), 'kind' => $active->kind], JSON_THROW_ON_ERROR));
+                $this->line(json_encode($limits + ['hard_deadline' => strtotime($active->hard_deadline_at), 'kind' => $active->kind,
+                    'monitor_after_copy' => $active->kind === 'copy' && $request->whereNotNull('monitoring_hours')->exists()], JSON_THROW_ON_ERROR));
             } elseif ($action === 'renew-destination') {
-                $job = $request->where('active_attempt_id', $attempt)->first();
+                $job = $request->where(in_array($active->kind, MigrationMonitoring::KINDS, true) ? 'monitoring_attempt_id' : 'active_attempt_id', $attempt)->first();
                 $scope = TestJobScope::decode($active->scope);
                 if ($destination === null || $job === null || $job->destination_mailbox_id !== $destination->id || $scope === null
                     || ! MailboxConnection::matchesDestination($destination, $scope)) {
@@ -395,7 +427,11 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                 }
                 $plan = TestJobScope::decode($approved->scope)['resolved_folder_plan'] ?? null;
             }
+            $monitorAfterCopy = ! $isPreflight && ! $isVerification && $job->monitoring_hours !== null;
             $limits = WorkerLimits::forRequest($job);
+            $limits['retention_hours'] = ! $isPreflight && $scope !== null ? MigrationFollowUpSettings::get()['retention_hours'] : 0;
+            $retainCredentials = $limits['retention_hours'] > 0;
+            $limits['verify_live_source'] = $monitorAfterCopy || (! $isVerification && $retainCredentials);
             if ($isPreflight) {
                 $limits['max_seconds'] = min($limits['max_seconds'], \App\Support\MigrationPreflight::RUN_SECONDS);
             }
@@ -408,7 +444,7 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                 'google_token' => ! $imapSource && ($isPreflight || $limits['renewable']) ? $encrypted : null,
                 'imap_password' => $imapSource ? $encrypted : null,
                 'google_token_expires_at' => ! $imapSource && ($isPreflight || $limits['renewable']) ? $job->google_token_expires_at : null,
-                'destination_password' => $isPreflight ? $job->destination_password : null,
+                'destination_password' => $isPreflight || $monitorAfterCopy || $retainCredentials ? $job->destination_password : null,
             ]);
             if ($updated === 1) {
                 MigrationAttempt::record($attempt, $this->argument('id'), $limits, $isVerification ? 'verify' : ($isPreflight ? 'preflight' : 'copy'), $plan);
@@ -427,7 +463,21 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                 ->where('expires_at', '>', $now)
                 ->update(['status' => 'test_running', 'queued_at' => $now, 'updated_at' => $now]);
         } elseif (in_array($action, ['succeeded', 'failed'], true)) {
-            $kind = MigrationAttempt::live($attempt, $this->argument('id'))->value('kind');
+            $active = MigrationAttempt::live($attempt, $this->argument('id'))->first();
+            $kind = $active?->kind;
+            if (in_array($kind, MigrationMonitoring::KINDS, true)) {
+                $copied = $this->option('copied');
+                if ($action === 'succeeded' && ($active->phase !== 'copy' || ! preg_match('/^[0-9]{1,9}$/D', $copied ?? ''))) {
+                    return 1;
+                }
+                MigrationMonitoring::finish($active, $action === 'succeeded' ? (int) $copied : null,
+                    $action === 'failed' ? ($reason ?? TestFailure::Interrupted->value) : null);
+                return 0;
+            }
+            $job = (clone $request)->first();
+            $monitorAfterCopy = $kind === 'copy' && $job?->monitoring_hours !== null && $active->scope !== null;
+            $copyLimits = $kind === 'copy' ? json_decode($active->limits, true, flags: JSON_THROW_ON_ERROR) : [];
+            $verifyLiveSource = $monitorAfterCopy || ($copyLimits['verify_live_source'] ?? false);
             $preflightAttempt = $kind === 'preflight';
             if (in_array($kind, ['preflight', 'verify'], true) && $action === 'succeeded') {
                 return 1;
@@ -439,7 +489,7 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             ];
             $counts = [$this->option('copied'), $this->option('skipped'), $this->option('rerun-copied')];
             if ($counts !== [null, null, null]) {
-                if ($kind === 'verify' || ($action === 'succeeded' && $counts[2] !== '0')
+                if ($kind === 'verify' || ($action === 'succeeded' && ! $verifyLiveSource && $counts[2] !== '0')
                     || ! preg_match('/^[0-9]{1,9}$/D', $counts[0] ?? '')
                     || ! preg_match('/^[0-9]{1,9}$/D', $counts[1] ?? '')
                     || ! preg_match('/^[0-9]{1,9}$/D', $counts[2] ?? '')) {
@@ -458,10 +508,21 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             $live = DB::table('migration_attempts')->where('id', $attempt)
                 ->where('request_id', $this->argument('id'))->where('status', 'running')
                 ->where('deadline_at', '>', $now)->where('hard_deadline_at', '>', $now)->exists();
-            $credentials = $action === 'failed' ? SourceConnection::afterFailure((clone $request)->first()) : SourceConnection::clear();
+            $activateMonitoring = $action === 'succeeded' && $monitorAfterCopy;
+            $retainedUntil = $action === 'succeeded' && $kind === 'copy'
+                ? MigrationCredentialRetention::deadline($job, TestJobScope::decode($active->scope), $copyLimits['retention_hours'] ?? 0) : null;
+            if ($activateMonitoring) {
+                $result += ['monitoring_status' => 'active', 'monitoring_due_at' => $now,
+                    'monitoring_ends_at' => $now->copy()->addHours($job->monitoring_hours)];
+            }
+            $credentials = match (true) {
+                $activateMonitoring || $retainedUntil !== null => ['credentials_retained_until' => $retainedUntil]
+                    + (MailboxConnection::available() ? ['destination_draft_id' => null] : []),
+                $action === 'succeeded' => MigrationCredentialRetention::release(),
+                default => SourceConnection::afterFailure($job) + ['destination_password' => null],
+            };
             $updated = $live ? $request->where('active_attempt_id', $attempt)
-                ->whereIn('status', ['test_running', 'preflight_running', 'verify_running'])->update($result + $credentials + ['destination_password' => null]
-                    + ($action === 'succeeded' && MailboxConnection::available() ? ['destination_mailbox_id' => null, 'destination_draft_id' => null] : [])) : 0;
+                ->whereIn('status', ['test_running', 'preflight_running', 'verify_running'])->update($result + $credentials) : 0;
             if ($updated === 1) {
                 DB::table('migration_attempts')->where('id', $attempt)->update([
                     'status' => $action, 'finished_at' => $now,
@@ -511,10 +572,17 @@ Artisan::command('migrator:recover-tests', function (): void {
 })->purpose('Fail expired worker attempts without retrying mailbox copies');
 
 Artisan::command('migrator:next-test', function (): void {
-    SourceConnection::purgeExpired();
     MigrationAttempt::recover();
+    MigrationMonitoring::expireOverdue();
+    MigrationCredentialRetention::purgeExpired();
+    SourceConnection::purgeExpired();
     if (DB::table('migration_requests')->whereIn('status', ['cancel_requested', 'pause_requested'])->exists()) {
         $this->line('cancel_cleanup');
+        return;
+    }
+    $monitor = MigrationMonitoring::due()->orderBy('monitoring_due_at')->orderBy('id')->value('id');
+    if ($monitor !== null) {
+        $this->line($monitor);
         return;
     }
     $now = now();
@@ -617,6 +685,11 @@ Artisan::command('migrator:check-notifications', function (EmailAlerts $alerts):
     \App\Support\RuntimeHealth::heartbeat('scheduler');
     Artisan::call('migrator:dispatch');
 })->name('migration-dispatch')->everyFifteenSeconds()->withoutOverlapping(1);
+
+\Illuminate\Support\Facades\Schedule::call(function (): void {
+    MigrationMonitoring::expireOverdue();
+    MigrationCredentialRetention::purgeExpired();
+})->name('expire-migration-follow-up')->everyMinute()->withoutOverlapping(5);
 
 \Illuminate\Support\Facades\Schedule::command('migrator:check-notifications')
     ->everyMinute()->withoutOverlapping(5);

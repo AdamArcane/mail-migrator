@@ -33,7 +33,9 @@ cleanup() {
             cancellation_confirmed=true
             echo 'Pause confirmed: worker, relays and staged credentials removed.'
         else
-            artisan failed --reason="$failure" "${transfer_diagnostic[@]}" </dev/null || true
+            if artisan failed --reason="$failure" "${transfer_diagnostic[@]}" </dev/null && [[ "${monitoring:-false}" == true ]]; then
+                monitor_failure_recorded=true
+            fi
         fi
     fi
 }

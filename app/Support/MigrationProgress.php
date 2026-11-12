@@ -8,16 +8,17 @@ final class MigrationProgress
 {
     public static function reportFolder(string $request, string $attempt, string $phase, int $index, int $slot): bool
     {
-        $kind = match ($phase) {
-            'preview' => 'preflight',
-            'copy', 'rerun' => 'copy',
-            'verify' => 'verify',
-            default => null,
+        $kinds = match ($phase) {
+            'preview' => ['preflight'],
+            'copy' => ['copy', ...MigrationMonitoring::KINDS],
+            'rerun' => ['copy'],
+            'verify' => ['verify'],
+            default => [],
         };
-        if ($kind === null) {
+        if ($kinds === []) {
             return false;
         }
-        $query = MigrationAttempt::live($attempt, $request)->where('kind', $kind)->where('phase', $phase);
+        $query = MigrationAttempt::live($attempt, $request)->whereIn('kind', $kinds)->where('phase', $phase);
         $active = $query->first(['scope']);
         $folders = TestJobScope::decode($active->scope ?? null)['folders'] ?? [];
         if ($index < 1 || $index > count($folders) || ! isset($folders[$slot])) {

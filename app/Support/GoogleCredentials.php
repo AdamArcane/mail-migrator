@@ -53,10 +53,14 @@ final class GoogleCredentials
                 ->where(fn ($expires) => $expires->whereNull('google_refresh_token_expires_at')->orWhere('google_refresh_token_expires_at', '>', now()))));
     }
 
-    private static function eligible(string $id, ?string $attempt): Builder
+    private static function eligible(string $id, ?string $attempt, bool $monitoring): Builder
     {
         $query = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)->whereNull('archived_at')
-            ->where(fn ($provider) => $provider->whereIn('source_provider', ['google', 'microsoft'])->orWhere('source_provider', 'like', 'oauth-%'))->where('expires_at', '>', now())->whereColumn('expected_source_email', 'google_authorized_email');
+            ->where(fn ($provider) => $provider->whereIn('source_provider', ['google', 'microsoft'])->orWhere('source_provider', 'like', 'oauth-%'))->whereColumn('expected_source_email', 'google_authorized_email');
+        if ($monitoring) {
+            return $query->whereIn('id', MigrationMonitoring::authorized($id, $attempt)->select('id'));
+        }
+        $query->where('expires_at', '>', now());
         if ($attempt === null) {
             return $query->whereIn('status', ['awaiting_start', 'test_requested', 'verify_requested', 'preflight_requested', 'preflight_ready', 'test_failed', 'preflight_failed']);
         }
@@ -67,9 +71,9 @@ final class GoogleCredentials
                 ->where('migration_attempts.status', 'running')->where('deadline_at', '>', now())->where('hard_deadline_at', '>', now()));
     }
 
-    public function fresh(string $id, ?string $attempt = null): object
+    public function fresh(string $id, ?string $attempt = null, bool $monitoring = false): object
     {
-        $eligible = self::eligible($id, $attempt);
+        $eligible = self::eligible($id, $attempt, $monitoring);
         $job = $eligible->first();
         if ($job === null || ! SourceMailbox::valid($job->google_authorized_email)) {
             throw new TokenRefreshFailure(true);
@@ -94,17 +98,17 @@ final class GoogleCredentials
         try {
             $values = self::rotated(self::exchange($job->source_provider,
                 Crypt::decryptString($job->google_refresh_token), $job->google_authorized_email, $job->oauth_subject));
-            $saved = self::eligible($id, $attempt)->where('google_connection_id', $job->google_connection_id)
+            $saved = self::eligible($id, $attempt, $monitoring)->where('google_connection_id', $job->google_connection_id)
                 ->where('google_refresh_claim', $claim)->where('google_refresh_claim_expires_at', '>', now())->update($values);
             if ($saved !== 1) {
                 throw new TokenRefreshFailure(true);
             }
-            return self::eligible($id, $attempt)->where('google_connection_id', $job->google_connection_id)->first()
+            return self::eligible($id, $attempt, $monitoring)->where('google_connection_id', $job->google_connection_id)->first()
                 ?? throw new TokenRefreshFailure(true);
         } catch (\Throwable $error) {
             $failure = $error instanceof TokenRefreshFailure ? $error : new TokenRefreshFailure(false, $provider);
             $values = $failure->permanent ? self::clear() : ['google_refresh_claim' => null, 'google_refresh_claim_expires_at' => null];
-            if ($failure->permanent && ! in_array($job->status, ['test_running', 'preflight_running', 'verify_running'], true)) {
+            if ($failure->permanent && ! $monitoring && ! in_array($job->status, ['test_running', 'preflight_running', 'verify_running'], true)) {
                 $values += ['status' => 'awaiting_start', 'queued_at' => null, 'destination_password' => null];
             }
             // Never invalidate a new connection that replaced this one during I/O.
@@ -189,7 +193,7 @@ final class GoogleCredentials
 
     public static function purgeExpired(): void
     {
-        DB::table('migration_requests')->where('expires_at', '<=', now())->update(self::clear() + ['destination_password' => null, 'approved_preflight_id' => null]);
+        MigrationCredentialRetention::eligibleForCleanup(DB::table('migration_requests')->where('expires_at', '<=', now()))->update(self::clear() + ['destination_password' => null, 'approved_preflight_id' => null]);
         DB::table('migration_requests')->where('google_refresh_token_expires_at', '<=', now())->update([
             'google_refresh_token' => null, 'google_refresh_token_expires_at' => null,
         ]);

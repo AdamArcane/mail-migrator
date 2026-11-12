@@ -154,7 +154,8 @@ final class MailboxConnection
 
     public static function purge(): void
     {
-        DB::table('migration_requests')->where(fn (Builder $q) => $q->where('expires_at', '<=', now())->orWhereIn('status', ['test_succeeded', 'cancelled']))
+        MigrationCredentialRetention::eligibleForCleanup(DB::table('migration_requests'))
+            ->where(fn (Builder $q) => $q->where('expires_at', '<=', now())->orWhereIn('status', ['test_succeeded', 'cancelled']))
             ->where(fn (Builder $q) => $q->whereNotNull('source_mailbox_id')->orWhereNotNull('destination_mailbox_id')->orWhereNotNull('destination_draft_id'))
             ->update(['source_mailbox_id' => null, 'destination_mailbox_id' => null, 'destination_draft_id' => null]);
         DB::table('mailbox_connections')->where('created_at', '<=', now()->subMinutes(20))

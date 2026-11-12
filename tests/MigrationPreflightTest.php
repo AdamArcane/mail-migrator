@@ -118,6 +118,17 @@ final class MigrationPreflightTest extends TestCase
         ];
     }
 
+    public function test_monitoring_window_is_saved_with_the_operator_approved_setup(): void
+    {
+        $job = $this->job();
+        $this->queue($job, ['monitoring_hours' => '48']);
+
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'monitoring_hours' => 48,
+            'monitoring_status' => null, 'monitoring_due_at' => null]);
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())
+            ->assertOk()->assertSee('New mail will be copied for 48 hours');
+    }
+
     public function test_checks_never_queue_or_claim_a_copy_without_explicit_approval(): void
     {
         $job = $this->job();

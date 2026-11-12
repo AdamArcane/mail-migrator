@@ -3,6 +3,7 @@
 namespace App\Http;
 
 use App\Support\EmailAlerts;
+use App\Support\MigrationFollowUpSettings;
 use App\Support\NotificationSettings;
 use App\Support\OperatorAccess;
 use Illuminate\Http\RedirectResponse;
@@ -26,6 +27,25 @@ final class AdminSettingsController
         OperatorAccess::authorize($request);
 
         return $this->notifications($request);
+    }
+
+    public function migrationFollowUp(Request $request): Response
+    {
+        OperatorAccess::authorize($request);
+
+        return response()->view('migration-follow-up-settings', ['settings' => MigrationFollowUpSettings::get()], headers: self::HEADERS);
+    }
+
+    public function saveMigrationFollowUp(Request $request): RedirectResponse
+    {
+        OperatorAccess::authorize($request);
+        $rules = array_map(fn (array $field) => ['required', 'integer', 'between:'.$field[2].','.$field[3]],
+            MigrationFollowUpSettings::FIELDS);
+        $rules['default_monitoring_hours'][] = 'lte:max_monitoring_hours';
+        $input = $request->validate($rules);
+        DB::table('migration_follow_up_settings')->upsert([['id' => 1] + array_map('intval', $input)], ['id'], array_keys($input));
+
+        return redirect()->route('admin.migration-follow-up', [], 303)->with('operator_notice', 'Migration follow-up settings saved.');
     }
 
     public function notifications(Request $request): Response

@@ -8,6 +8,8 @@ if [[ ($# < 1 || $# > 3) || ! "$1" =~ ^[0-9a-f-]{36}$ ]]; then
 fi
 request_id=$1
 attempt_id=$(cat /proc/sys/kernel/random/uuid)
+monitoring=false
+if [[ "${ARCANE_CLAIM_ACTION:-claim-google}" == claim-monitor ]]; then monitoring=true; fi
 verify_only=false
 if [[ "${ARCANE_CLAIM_ACTION:-claim-google}" == claim-verify ]]; then verify_only=true; fi
 
@@ -42,7 +44,10 @@ dest_port=993
 dest_security=tls
 folders=(Arcane-IMAP-Test)
 managed=false
-scope=$(bash bin/console migrator:test-scope "$request_id" </dev/null)
+if ! scope=$(bash bin/console migrator:test-scope "$request_id" </dev/null); then
+    if [[ "$monitoring" == true ]]; then exit 0; fi
+    exit 1
+fi
 if [[ "$scope" != null ]]; then
     [[ -z "$d" && -z "$s" ]] || { echo 'Scoped jobs use the destination approved when queued.' >&2; exit 1; }
     mapfile -t scope_fields < <(python3 -c 'import json,sys; scope=json.load(sys.stdin); print(scope["source"],scope["destination_host"],scope["destination"],str(scope.get("managed_destination", False)).lower(),scope.get("source_provider", "google"),scope.get("source_host", "imap.gmail.com"),scope.get("source_port", 993),scope.get("source_security", "tls"),scope.get("destination_provider", "imap"),scope.get("destination_port", 993),scope.get("destination_security", "tls"),*scope["folders"],sep="\n")' <<< "$scope")
@@ -139,7 +144,7 @@ artisan() {
     bash bin/console migrator:imap-test "$request_id" "$@" --attempt="$attempt_id"
 }
 source worker/cleanup-run
-trap 'worker_exit=$?; cleanup; if [[ "${cancellation_confirmed:-false}" == true ]]; then exit 0; else exit "$worker_exit"; fi' EXIT
+trap 'worker_exit=$?; cleanup; if [[ "${cancellation_confirmed:-false}" == true || "${monitor_failure_recorded:-false}" == true ]]; then exit 0; else exit "$worker_exit"; fi' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 if [[ -z "$d" ]]; then
@@ -168,6 +173,7 @@ else
         credential_input="$d/destination"
     fi
     if ! artisan "${ARCANE_CLAIM_ACTION:-claim-google}" --scope-hash="$scope_hash" <"$credential_input" >"$run/claim"; then
+        if [[ "$monitoring" == true ]]; then exit 0; fi
         echo 'Could not claim the queued Google migration.' >&2
         exit 1
     fi
@@ -182,6 +188,7 @@ fi
 failure=login_failed
 private_file "$d/$dest_credential" || { echo 'No private credential for the destination mailbox.' >&2; exit 1; }
 artisan metadata </dev/null >"$run/attempt.json"
+verify_live_source=$(python3 -c 'import json,sys; limits=json.load(sys.stdin); print(str(limits.get("verify_live_source", False) or limits.get("monitor_after_copy", False)).lower())' <"$run/attempt.json")
 max_bytes=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["max_bytes"])' <"$run/attempt.json")
 [[ "$max_bytes" =~ ^[0-9]+$ ]]
 failure=login_failed
@@ -277,6 +284,10 @@ confirm_folder_plan() {
 }
 
 source worker/transfer-phases
+if [[ "$monitoring" == true ]]; then
+    run_monitoring
+    exit 0
+fi
 if [[ "$verify_only" == true ]]; then
     run_verification
     exit 0
@@ -291,6 +302,19 @@ counts=(--copied="$copied" --skipped="$skipped" --rerun-copied="$rerun_copied")
 verify_matching_counts=true
 if [[ " ${folder_args[*]} " == *" --skipcrossduplicates "* ]]; then
     verify_matching_counts=false
+fi
+if [[ "$verify_live_source" == true ]]; then
+    if ! verify_source_coverage "$run/rerun.log" \
+        || ! python3 worker/verify-initial-copy.py "$run/copy.log" "$run/rerun.log" "$selected_folder_count" "$rerun_copied"; then
+        artisan failed --reason=verification_failed "${counts[@]}" </dev/null
+        claimed=false
+        echo 'Rerun could not verify the initial source inventory.' >&2
+        exit 1
+    fi
+    artisan succeeded "${counts[@]}" </dev/null
+    claimed=false
+    echo 'Initial source inventory verified.'
+    exit 0
 fi
 if [[ "$rerun_copied" != 0 ]] \
     || { [[ "$verify_matching_counts" == true ]] &&

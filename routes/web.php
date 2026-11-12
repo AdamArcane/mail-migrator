@@ -70,6 +70,8 @@ Route::post('/operator/settings/source-providers/instructions/{provider}', [App\
 Route::get('/operator/settings/oauth', [App\Http\OAuthSettingsController::class, 'index'])->name('admin.oauth');
 Route::post('/operator/settings/oauth/{provider}', [App\Http\OAuthSettingsController::class, 'save'])->whereIn('provider', ['google', 'microsoft'])->name('admin.oauth.save');
 Route::get('/operator/settings', [AdminSettingsController::class, 'index'])->name('admin.settings');
+Route::get('/operator/settings/migration-follow-up', [AdminSettingsController::class, 'migrationFollowUp'])->name('admin.migration-follow-up');
+Route::post('/operator/settings/migration-follow-up', [AdminSettingsController::class, 'saveMigrationFollowUp'])->name('admin.migration-follow-up.save');
 Route::get('/operator/settings/notifications', [AdminSettingsController::class, 'notifications'])->name('admin.notifications');
 Route::post('/operator/settings/notifications', [AdminSettingsController::class, 'saveNotifications'])->name('admin.notifications.save');
 Route::post('/operator/settings/notifications/test', [AdminSettingsController::class, 'testNotification'])->name('admin.notifications.test');
@@ -106,6 +108,8 @@ Route::post('/operator/requests/{id}/verify', [OperatorController::class, 'verif
     ->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.verify');
 Route::post('/operator/requests/{id}/retry', [OperatorController::class, 'retryWithConnection'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.retry');
 Route::post('/operator/requests/{id}/cancel', [OperatorController::class, 'cancel'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.cancel');
+Route::post('/operator/requests/{id}/follow-up', [OperatorController::class, 'startFollowUp'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.follow-up.start');
+Route::post('/operator/requests/{id}/monitoring/stop', [OperatorController::class, 'stopMonitoring'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.monitoring.stop');
 Route::post('/operator/requests/{id}/pause', [OperatorController::class, 'pause'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.pause');
 Route::post('/operator/requests/{id}/resume', [OperatorController::class, 'resume'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.resume');
 Route::post('/operator/requests/{id}/reauthorize', [OperatorController::class, 'requestFreshAuthorization'])

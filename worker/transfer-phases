@@ -22,8 +22,13 @@ run_transfer_phases() {
         echo 'Preflight complete. No messages copied; operator approval is required.'
         return 0
     fi
-    run_phase copy
-    run_phase rerun
+    if [[ "${verify_live_source:-false}" == true ]]; then
+        run_phase copy --debuglist
+        run_phase rerun --debuglist
+    else
+        run_phase copy
+        run_phase rerun
+    fi
 }
 
 run_verification() {
@@ -38,5 +43,28 @@ run_verification() {
     missing=$(sed -nE 's/^Messages transferred +: 0[[:space:]]+\(could be ([0-9]{1,9}) without --dry mode\)[[:space:]]*$/\1/p' "$run/verify.log")
     [[ "$missing" =~ ^[0-9]{1,9}$ ]] || return 1
     artisan verify-finished --missing="$missing" </dev/null || return 1
+    claimed=false
+}
+
+verify_source_coverage() {
+    local log=$1
+    grep -Eq '^Messages void \(noheader\) on host1 +: 0[[:space:]]*$' "$log" \
+        && grep -Eq '^Messages found in host1 not in host2 +: 0 messages$' "$log"
+}
+
+run_monitoring() {
+    local copied
+    if [[ "$use_folder_plan" == true ]]; then
+        failure=folder_plan_invalid
+        python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["resolved_folder_plan"]))' \
+            < "$run/attempt.json" > "$run/folder-plan.json" || return 1
+        apply_folder_plan || return 1
+    fi
+    run_phase copy || return 1
+    failure=incomplete_folder_sync
+    verify_source_coverage "$run/copy.log" || return 1
+    copied=$(sed -nE 's/^Messages transferred +: ([0-9]+)[[:space:]]*$/\1/p' "$run/copy.log")
+    [[ "$copied" =~ ^[0-9]{1,9}$ ]] || return 1
+    artisan succeeded --copied="$copied" </dev/null || return 1
     claimed=false
 }

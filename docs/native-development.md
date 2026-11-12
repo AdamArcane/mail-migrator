@@ -65,6 +65,29 @@ If the source connection has expired or cannot be renewed, the recipient must
 reconnect before the operator can resume. Cancellation is still available while
 a migration is pausing or paused.
 
+In **Settings → Migration follow-up**, administrators can configure how long
+to retain mailbox access, the suggested and maximum monitoring duration,
+the interval between passes, the grace period for the final check, the
+runtime limit for each pass, and the delay before retrying a temporary
+connection failure. Retention is off at zero hours. The worker captures the
+retention policy when it starts the initial copy and starts the retention
+clock when the copy completes.
+
+Set **Keep copying new mail (hours)** in migration setup to monitor immediately
+after completion. While both mailbox connections are still retained, completed
+migration details also offer **Rerun migration** and **Start monitoring**. A
+manual rerun runs one catch-up pass. Monitoring begins with an immediate pass
+and schedules one final check at expiration. All passes use the approved
+folders, destination mappings and date filters. A final check can include mail
+that arrives shortly after the window ends.
+
+**Stop monitoring** clears pending work and lets an active pass finish. The
+initial result remains completed even if a follow-up fails. Reruns do not
+extend the original retention deadline. A monitoring window started before
+that deadline can continue until it closes. The app removes request-level
+credentials and releases mailbox references once both the retention period
+and follow-up work have ended.
+
 The migrations list has a separate archived view. Archiving preserves the status
 and attempt history, while preventing edits and dispatch until restoration.
 Queued work can resume after restoration. A running or stopping transfer must

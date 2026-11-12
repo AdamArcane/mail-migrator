@@ -40,19 +40,25 @@ final class MigrationVerification
     public static function finish(string $id, string $attempt, int $missing): bool
     {
         $check = MigrationAttempt::live($attempt, $id)->where('kind', 'verify')->where('phase', 'verify');
-        if (! $check->exists()) {
+        $attemptRow = $check->first();
+        if ($attemptRow === null) {
             return false;
         }
         $job = DB::table('migration_requests')->where('id', $id)->where('status', 'verify_running')->where('active_attempt_id', $attempt);
         $complete = $missing === 0;
-        $credentials = $complete ? SourceConnection::clear() : SourceConnection::afterFailure($job->first());
-        if ($complete && MailboxConnection::available()) {
-            $credentials += ['destination_mailbox_id' => null, 'destination_draft_id' => null];
-        }
+        $retainedUntil = $complete
+            ? MigrationCredentialRetention::deadline($job->first(), TestJobScope::decode($attemptRow->scope),
+                json_decode($attemptRow->limits, true, flags: JSON_THROW_ON_ERROR)['retention_hours'] ?? 0) : null;
+        $credentials = match (true) {
+            $retainedUntil !== null => ['credentials_retained_until' => $retainedUntil]
+                + (MailboxConnection::available() ? ['destination_draft_id' => null] : []),
+            $complete => MigrationCredentialRetention::release(),
+            default => SourceConnection::afterFailure($job->first()) + ['destination_password' => null],
+        };
         if ($job->update($credentials + [
             'status' => $complete ? 'test_succeeded' : 'test_failed',
             'test_failure_reason' => $complete ? null : TestFailure::MessagesMissing->value,
-            'destination_password' => null, 'updated_at' => now(),
+            'updated_at' => now(),
         ]) !== 1) {
             return false;
         }

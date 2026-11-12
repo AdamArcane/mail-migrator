@@ -10,7 +10,8 @@ final class MigrationRecord
 
     public static function canArchiveOrDelete(object $job): bool
     {
-        return ! in_array($job->status, self::BUSY, true);
+        return ! in_array($job->status, self::BUSY, true)
+            && ! in_array($job->monitoring_status ?? null, MigrationMonitoring::OPEN, true);
     }
 
     public static function archive(string $id): bool
@@ -19,8 +20,10 @@ final class MigrationRecord
             $job = DB::table('migration_requests')->where('id', $id)->where('google_oauth', true)
                 ->whereNull('archived_at')->first();
             if ($job === null || ! self::canArchiveOrDelete($job) || self::hasActiveAttempt($id)) return false;
-            return DB::table('migration_requests')->where('id', $id)->where('status', $job->status)
-                ->whereNull('archived_at')->update(['archived_at' => now(), 'updated_at' => now()]) === 1;
+            $release = $job->credentials_retained_until === null ? [] : MigrationCredentialRetention::release();
+            return MigrationMonitoring::withoutOpenMonitoring(DB::table('migration_requests'))
+                ->where('id', $id)->where('status', $job->status)->whereNull('archived_at')
+                ->update(['archived_at' => now(), 'updated_at' => now()] + $release) === 1;
         });
     }
 

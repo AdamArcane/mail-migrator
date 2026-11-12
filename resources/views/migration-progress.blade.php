@@ -9,7 +9,9 @@
     $copied = $progress->copied ?? $progress->messages_copied_progress ?? 0;
     $percent = $done ? 100 : ($total > 0 ? min(100, (int) floor($copied * 100 / $total)) : null);
     $compact = $compact ?? false;
-    $poll = empty($job->archived_at) && (in_array($job->status, ['preflight_requested', 'preflight_running'], true) || $running || ($compact && in_array($job->status, ['awaiting_authorization', 'awaiting_start', 'preflight_ready', 'preflight_failed', 'test_failed', 'paused', 'cancelled'], true)));
+    $showMonitoring = ($showOperatorStatus ?? false) && $done && isset($job->monitoring_status);
+    $monitoringOpen = $showMonitoring && in_array($job->monitoring_status, \App\Support\MigrationMonitoring::OPEN, true);
+    $poll = empty($job->archived_at) && (in_array($job->status, ['preflight_requested', 'preflight_running'], true) || $running || $monitoringOpen || ($compact && in_array($job->status, ['awaiting_authorization', 'awaiting_start', 'preflight_ready', 'preflight_failed', 'test_failed', 'paused', 'cancelled'], true)));
     $label = match (true) {
         $job->status === 'cancel_requested' => 'Stopping migration',
         $job->status === 'cancelled' => 'Migration cancelled',
@@ -88,6 +90,12 @@
         @endif
         @if (! $compact && $phase === 'rerun' && $running)<p>Copy finished. Checking that no additional copies are needed.</p>@endif
         @if (! $compact && $progress?->progress_updated_at && $running)<p class="progress-note">Last progress update {{ $progress->progress_updated_at }} UTC</p>@endif
+    @endif
+    @if ($showMonitoring)
+        @include('migration-monitoring')
+    @endif
+    @if ($canStartFollowUp ?? false)
+        @include('migration-follow-up-actions')
     @endif
 </section>
 <script src="/migration-progress.js" defer></script>

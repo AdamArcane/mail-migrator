@@ -43,6 +43,9 @@
             <p class="notice notice-success" role="status">{{ session('operator_notice') }}</p>
         @endif
         @include('migration-progress', ['showOperatorStatus' => true])
+        @if ($job->monitoring_hours && $job->monitoring_status === null && in_array($job->status, ['preflight_requested', 'preflight_running', 'preflight_ready', 'test_requested', 'test_running', 'paused'], true))
+            <p class="field-hint">New mail will be copied for {{ $job->monitoring_hours }} {{ $job->monitoring_hours === 1 ? 'hour' : 'hours' }} after the migration completes.</p>
+        @endif
         @if ($job->archived_at)
             <p class="notice notice-action" role="status">Archived {{ $job->archived_at }} UTC · read-only</p>
         @endif
@@ -305,6 +308,15 @@
                     @if ($preflightRequired)
                         <label class="migration-checkbox"><input type="checkbox" name="auto_start_after_preflight" value="1" @checked(old('auto_start_after_preflight'))> Start migration automatically after a successful preflight</label>
                     @endif
+                    <div class="form-field">
+                        <label for="monitoring-hours">Keep copying new mail (hours)</label>
+                        <input id="monitoring-hours" name="monitoring_hours" type="number" min="1" max="{{ $followUpSettings['max_monitoring_hours'] }}" value="{{ old('monitoring_hours', $job->monitoring_hours) }}" placeholder="{{ $followUpSettings['default_monitoring_hours'] }}" aria-describedby="monitoring-hours-hint">
+                        <p class="field-hint" id="monitoring-hours-hint">Leave blank to turn this off. The app keeps access to both mailboxes for this window and uses the selected folders and date filters.</p>
+                        @error('monitoring_hours')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                    </div>
+                    @if ($followUpSettings['retention_hours'] > 0)
+                        <p class="field-hint">Mailbox access can be retained for {{ $followUpSettings['retention_hours'] }} hours after completion for manual follow-up.</p>
+                    @endif
                     <div class="form-actions"><button type="submit">{{ $preflightRequired ? 'Run preflight' : 'Start migration' }}</button></div>
                 </form>
             @endunless
@@ -385,7 +397,7 @@
             @forelse ($attempts as $attempt)
                 @php($attemptScope = \App\Support\TestJobScope::decode($attempt->scope))
                 <article class="migration-history-entry">
-                    <p><strong>{{ match ($attempt->kind) { 'preflight' => 'Preflight: ', 'verify' => 'Verify only: ', default => '' } }}{{ ucfirst($attempt->status) }}</strong> · Started {{ $attempt->started_at }} UTC</p>
+                    <p><strong>{{ match ($attempt->kind) { 'preflight' => 'Preflight: ', 'verify' => 'Verify only: ', 'monitor' => 'Catch-up: ', 'monitor_final' => 'Final catch-up: ', 'monitor_manual' => 'Manual rerun: ', default => '' } }}{{ ucfirst($attempt->status) }}</strong> · Started {{ $attempt->started_at }} UTC</p>
                     @if (in_array($attempt->status, ['running', 'pausing', 'cancelling'], true) && $attempt->phase)
                         <p>Current step: {{ ['login' => 'Checking connections', 'preview' => 'Previewing migration', 'copy' => 'Copying messages', 'rerun' => 'Verifying migration', 'verify' => 'Checking for missing messages'][$attempt->phase] ?? 'Working' }}</p>
                         <p>Last activity {{ $attempt->last_heartbeat_at }} UTC · Runtime limit {{ $attempt->hard_deadline_at }} UTC</p>
@@ -404,7 +416,9 @@
                     @if ($attempt->kind === 'verify' && $attempt->messages_total !== null)
                         <p>{{ number_format($attempt->messages_total) }} missing</p>
                     @endif
-                    @if ($attempt->copied !== null)
+                    @if ($attempt->copied !== null && in_array($attempt->kind, \App\Support\MigrationMonitoring::KINDS, true))
+                        <p>{{ number_format($attempt->copied) }} copied</p>
+                    @elseif ($attempt->copied !== null)
                         <p>{{ number_format($attempt->copied) }} copied · {{ number_format($attempt->skipped) }} skipped · {{ number_format($attempt->rerun_copied) }} copied on rerun</p>
                     @endif
                 </article>

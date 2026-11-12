@@ -71,16 +71,18 @@ final class SourceConnection
         });
     }
 
-    public function fresh(string $id, ?string $attempt = null): object
+    public function fresh(string $id, ?string $attempt = null, bool $monitoring = false): object
     {
         $job = DB::table('migration_requests')->where('id', $id)->first();
         if (isset($job->source_mailbox_id)) {
             $query = DB::table('migration_requests')->where('id', $id)->whereNull('archived_at')
                 ->where('source_mailbox_id', $job->source_mailbox_id)->where('google_connection_id', $job->google_connection_id)
-                ->where('expires_at', '>', now())->where('start_policy', 'manual')->where('google_oauth', true);
+                ->where('start_policy', 'manual')->where('google_oauth', true);
             if (! $job->operator_source) throw new TokenRefreshFailure(true, 'Mailbox');
-            if ($attempt === null) {
-                $query->whereIn('status', ['awaiting_start', 'test_requested', 'verify_requested', 'preflight_requested', 'preflight_ready', 'test_failed', 'preflight_failed']);
+            if ($monitoring) {
+                $query->whereIn('id', MigrationMonitoring::authorized($id, $attempt)->select('id'));
+            } elseif ($attempt === null) {
+                $query->where('expires_at', '>', now())->whereIn('status', ['awaiting_start', 'test_requested', 'verify_requested', 'preflight_requested', 'preflight_ready', 'test_failed', 'preflight_failed']);
             } elseif (! MigrationAttempt::live($attempt, $id)->exists()) {
                 throw new TokenRefreshFailure(true, 'Mailbox');
             } else {
@@ -101,7 +103,13 @@ final class SourceConnection
             }
             return $query->first() ?? throw new TokenRefreshFailure(true, 'Mailbox');
         }
-        if ($job === null || ! self::isImap($job)) return app(GoogleCredentials::class)->fresh($id, $attempt);
+        if ($job === null || ! self::isImap($job)) return app(GoogleCredentials::class)->fresh($id, $attempt, $monitoring);
+        if ($monitoring) {
+            if (! self::usable($job) || ! MigrationMonitoring::authorized($id, $attempt)->exists()) {
+                throw new TokenRefreshFailure(true, 'IMAP');
+            }
+            return $job;
+        }
         if (! $job->google_oauth || $job->start_policy !== 'manual' || ! \Illuminate\Support\Carbon::parse($job->expires_at)->isFuture()
             || ! self::usable($job) || $job->google_connection_id === null
             || ($attempt === null && ! in_array($job->status, ['awaiting_start', 'test_requested', 'verify_requested', 'preflight_requested', 'preflight_ready', 'test_failed', 'preflight_failed'], true))
@@ -125,7 +133,7 @@ final class SourceConnection
         if (MailboxConnection::available()) {
             MailboxConnection::purge();
         }
-        DB::table('migration_requests')->where('expires_at', '<=', now())->update(['imap_password' => null, 'imap_state_hash' => null]);
+        MigrationCredentialRetention::eligibleForCleanup(DB::table('migration_requests')->where('expires_at', '<=', now()))->update(['imap_password' => null, 'imap_state_hash' => null]);
     }
 
     public static function scope(object $job): array

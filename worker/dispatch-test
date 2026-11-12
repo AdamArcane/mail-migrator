@@ -33,6 +33,8 @@ case "$mode" in
     preflight) claim_action=claim-preflight-google ;;
     copy) claim_action=claim-queued-google ;;
     verify) claim_action=claim-verify ;;
+    monitor) claim_action=claim-monitor ;;
+    '') exit 0 ;;
     *) exit 1 ;;
 esac
 ARCANE_CLAIM_ACTION="$claim_action" timeout --kill-after=30 25200 bash worker/run-test "$id" </dev/null

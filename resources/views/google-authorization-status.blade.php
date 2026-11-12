@@ -41,6 +41,9 @@
                 </div>
             @endif
         @endforeach
+        @if (\App\Support\MigrationFollowUpSettings::get()['retention_hours'] > 0)
+            <p>Arcane Tech may keep mailbox access for a limited time after the migration so your operator can copy late arrivals.</p>
+        @endif
         <button type="submit">{{ $changeable ? 'Change mailbox' : ($retrySource ? 'Reconnect '.\App\Support\SourceConnection::label($job).' mailbox' : 'Continue') }}</button>
     </form>
     @if ($changeable)</details>@endif

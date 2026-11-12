@@ -15,7 +15,7 @@
 
 ## Remaining capabilities
 
-- Scheduled pre-stage, delta and final cutover passes.
+- Scheduled pre-stage and operator-triggered cutover passes.
 - CSV imports, mailbox mapping, batches, scheduling and controlled parallel workers.
 - Downloadable completion reports, per-folder reconciliation and item failures.
 - Additional message exclusions.
@@ -38,5 +38,6 @@
   verification.
 - Queued/running cancellation and recovery to the original attempted scope.
 - Pause and resume, date filters, folder mapping and Gmail label handling.
+- Opt-in post-migration monitoring with an immediate catch-up pass, periodic copies and a final check.
 - OAuth destination connections for configured Google and Microsoft 365 providers.
 - Same-tab recipient flow and reuse of valid saved connections for ordinary retries.

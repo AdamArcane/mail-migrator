@@ -55,7 +55,7 @@ def execute(run, request):
     valued = {'--host1', '--host2', '--port1', '--port2', '--user1', '--user2', '--passfile1', '--passfile2',
               '--oauthaccesstoken1', '--oauthaccesstoken2', '--sslargs1', '--sslargs2', '--exitwhenover', '--f1f2', '--search', '--sep2'}
     flags = {'--ssl1', '--ssl2', '--tls1', '--tls2', '--noautomap', '--noexpunge1', '--noexpunge2', '--noresyncflags',
-             '--nolog', '--noreleasecheck', '--nosslcheck', '--justlogin', '--justfolderlists', '--dry', '--skipcrossduplicates'}
+             '--nolog', '--noreleasecheck', '--nosslcheck', '--justlogin', '--justfolderlists', '--dry', '--skipcrossduplicates', '--debuglist'}
     index = 0
     while index < len(arguments):
         value = arguments[index]
