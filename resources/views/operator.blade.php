@@ -47,7 +47,8 @@
         @php
             $active = \Illuminate\Support\Carbon::parse($job->expires_at)->isFuture();
             $fresh = \App\Support\SourceConnection::usable($job);
-            [$label, $tone] = \App\Support\MigrationPresentation::status($job);
+            [$label, $tone] = \App\Support\MigrationPresentation::followUpStatus($job, $job->monitoring_attempt_kind)
+                ?? \App\Support\MigrationPresentation::status($job);
         @endphp
         <tr role="row">
             <td role="cell">
@@ -67,7 +68,7 @@
                 @elseif ($job->test_rerun_copied !== null)
                     <div>{{ number_format($job->test_messages_copied) }} copied · {{ number_format($job->test_messages_skipped) }} skipped</div>
                     @if ($job->status === 'test_succeeded')
-                        <div>Rerun added no duplicates (0 copied)</div>
+                        <div>{{ $job->test_rerun_copied === 0 ? 'Rerun added no duplicates (0 copied)' : number_format($job->test_rerun_copied).' copied during initial verification' }}</div>
                     @else
                         <div>Rerun copied {{ number_format($job->test_rerun_copied) }} · duplicate check failed</div>
                     @endif
@@ -81,7 +82,7 @@
                 @endif
             </td>
             <td role="cell">
-                @include('migration-actions-menu', ['includeWorkflowActions' => true])
+                @include('migration-actions-menu', ['includeWorkflowActions' => true, 'canStartFollowUp' => isset($followUpIds[$job->id])])
             </td>
         </tr>
     @empty

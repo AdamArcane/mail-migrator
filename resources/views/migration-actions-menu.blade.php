@@ -1,5 +1,7 @@
 @php
     $canViewLinks = ! $job->archived_at && $active && $job->has_operator_links;
+    $canStopFollowUp = ! $job->archived_at && $job->status === 'test_succeeded'
+        && in_array($job->monitoring_status ?? null, ['active', 'rerun'], true);
     $canArchiveOrDelete = \App\Support\MigrationRecord::canArchiveOrDelete($job);
     $showWorkflowActions = ($includeWorkflowActions ?? false) && ! $job->archived_at && $active;
     $manual = $job->start_policy === 'manual';
@@ -26,6 +28,19 @@
                 <button type="submit"><x-tabler-icon name="player-play" />Resume migration</button>
             </form>
         @endif
+        @if ($canStartFollowUp ?? false)
+            <a href="{{ route('operator.monitoring.form', ['id' => $job->id], false) }}" data-modal-open data-modal-title="Start monitoring"><x-tabler-icon name="clock" />Start monitoring</a>
+            <form method="post" action="{{ route('operator.follow-up.start', ['id' => $job->id], false) }}">
+                @csrf
+                <button type="submit" name="follow_up" value="rerun"><x-tabler-icon name="player-play" />Rerun migration</button>
+            </form>
+        @endif
+        @if ($canStopFollowUp)
+            <form method="post" action="{{ route('operator.monitoring.stop', ['id' => $job->id], false) }}">
+                @csrf
+                <button type="submit"><x-tabler-icon name="x" />{{ $job->monitoring_status === 'rerun' ? 'Stop rerun' : 'Stop monitoring' }}</button>
+            </form>
+        @endif
         @if ($canReauthorize)
             <form method="post" action="{{ route('operator.reauthorize', ['id' => $job->id], false) }}">
                 @csrf
@@ -46,7 +61,7 @@
         @if ($canArchiveOrDelete)
             <a href="{{ route('operator.delete.confirm', ['id' => $job->id], false) }}" data-modal-open data-modal-title="Delete migration"><x-tabler-icon name="trash" />Delete migration</a>
         @endif
-        @if (! ($canViewLinks || $canPause || $canResume || $canReauthorize || $job->archived_at || $canArchiveOrDelete))
+        @if (! ($canViewLinks || $canPause || $canResume || ($canStartFollowUp ?? false) || $canStopFollowUp || $canReauthorize || $job->archived_at || $canArchiveOrDelete))
             <p>No actions available while this migration is running or stopping.</p>
         @endif
     </div>

@@ -55,13 +55,25 @@ final class MigrationMonitoring
         return self::withoutOpenMonitoring(self::requests())->where('credentials_retained_until', '>', now());
     }
 
+    public static function canStart(object $job): bool
+    {
+        if (config('migrator.start_policy') !== 'manual' || $job->start_policy !== 'manual'
+            || ! $job->google_oauth || $job->archived_at !== null || $job->status !== 'test_succeeded'
+            || ! isset($job->credentials_retained_until) || ! Carbon::parse($job->credentials_retained_until)->isFuture()
+            || in_array($job->monitoring_status, self::OPEN, true)) {
+            return false;
+        }
+        $scope = self::scope($job);
+
+        return $scope !== null && MigrationCredentialRetention::usable($job, $scope);
+    }
+
     public static function start(string $id, ?int $hours): bool
     {
         return DB::transaction(function () use ($id, $hours): bool {
             $query = self::retained()->where('id', $id);
             $job = (clone $query)->first();
-            $scope = $job === null ? null : self::scope($job);
-            if ($scope === null || ! MigrationCredentialRetention::usable($job, $scope)) {
+            if ($job === null || ! self::canStart($job)) {
                 return false;
             }
 

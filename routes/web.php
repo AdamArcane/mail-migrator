@@ -111,6 +111,7 @@ Route::post('/operator/requests/{id}/verify', [OperatorController::class, 'verif
     ->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.verify');
 Route::post('/operator/requests/{id}/retry', [OperatorController::class, 'retryWithConnection'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.retry');
 Route::post('/operator/requests/{id}/cancel', [OperatorController::class, 'cancel'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.cancel');
+Route::get('/operator/requests/{id}/monitoring/start', [OperatorController::class, 'monitoringForm'])->whereUuid('id')->name('operator.monitoring.form');
 Route::post('/operator/requests/{id}/follow-up', [OperatorController::class, 'startFollowUp'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.follow-up.start');
 Route::post('/operator/requests/{id}/monitoring/stop', [OperatorController::class, 'stopMonitoring'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.monitoring.stop');
 Route::post('/operator/requests/{id}/pause', [OperatorController::class, 'pause'])->middleware(App\Http\RejectArchivedMigration::class)->whereUuid('id')->name('operator.pause');

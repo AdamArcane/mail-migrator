@@ -96,11 +96,21 @@ final class MigrationMonitoringTest extends TestCase
         $this->assertSame($deadline, $job->credentials_retained_until);
         $this->assertNotNull($job->destination_password);
         $path = '/operator/requests/'.$job->id;
-        $this->get($path, $this->signInOperator())->assertOk()->assertSee('Rerun migration')->assertSee('Start monitoring');
+        $menuLink = $path.'/monitoring/start';
+        $this->get($path, $this->signInOperator())->assertOk()
+            ->assertSeeInOrder(['Migration actions for', $menuLink, 'Rerun migration', 'Mailbox access is retained until'], false);
+        $this->get($menuLink)->assertRedirect($path.'#follow-up-hours');
+        $this->get($menuLink.'?modal=1')->assertOk()->assertSee('Monitoring duration (hours)')
+            ->assertSee('value="48"', false)->assertSee('max="168"', false)->assertDontSee('destination-fixture');
 
         $this->travel(6)->minutes();
+        $this->get('/operator?status=complete')->assertOk()->assertSee($menuLink, false)->assertSee('Rerun migration');
+        $this->from('/operator')->post($path.'/follow-up', ['follow_up' => 'monitor', 'monitoring_hours' => 169])
+            ->assertRedirect($path.'#follow-up-hours')->assertSessionHasErrors('monitoring_hours');
         $this->post($path.'/follow-up', ['follow_up' => 'rerun'], $this->signInOperator())->assertStatus(303);
         $this->post($path.'/follow-up', ['follow_up' => 'monitor', 'monitoring_hours' => 1], $this->signInOperator())->assertConflict();
+        $this->get('/operator')->assertOk()->assertDontSee($menuLink, false)->assertDontSee('Rerun migration');
+        $this->get($menuLink.'?modal=1')->assertConflict();
         $this->artisan('migrator:next-test')->expectsOutput($job->id)->assertExitCode(0);
         $rerun = $this->claim($job);
         $this->assertDatabaseHas('migration_attempts', ['id' => $rerun, 'kind' => 'monitor_manual']);
@@ -122,11 +132,39 @@ final class MigrationMonitoringTest extends TestCase
         $this->post($path.'/monitoring/stop', [], $this->signInOperator())->assertStatus(303);
         $this->assertSame($deadline, $this->job($job->id)->credentials_retained_until);
         $this->travel(2)->hours();
+        $this->get('/operator')->assertOk()->assertDontSee($menuLink, false)->assertDontSee('Rerun migration');
+        $this->get($path)->assertOk()->assertDontSee($menuLink, false)->assertDontSee('Rerun migration');
         $this->post($path.'/follow-up', ['follow_up' => 'rerun'], $this->signInOperator())->assertConflict();
         $this->artisan('migrator:next-test')->assertExitCode(0);
         $this->assertDatabaseHas('migration_requests', [
             'id' => $job->id, 'credentials_retained_until' => null, 'imap_password' => null, 'destination_password' => null,
         ]);
+    }
+
+    public function test_list_and_detail_show_follow_up_status_and_stop_action(): void
+    {
+        $job = $this->completeCopy();
+        $path = '/operator/requests/'.$job->id;
+        $stopPath = $path.'/monitoring/stop';
+        $this->signInOperator();
+
+        $this->get('/operator?status=active')->assertOk()->assertSee('Initial catch-up pending')->assertSee($stopPath, false);
+        $this->get('/operator?status=complete')->assertOk()->assertDontSee($path, false);
+        $this->get($path)->assertOk()->assertSeeInOrder(['Migration actions for', $stopPath, 'Initial catch-up pending'], false);
+
+        $attempt = $this->claim($job);
+        $this->get('/operator')->assertOk()->assertSee('Copying new mail');
+        $this->worker($job->id, $attempt, 'heartbeat', ['--phase' => 'copy']);
+        $this->worker($job->id, $attempt, 'succeeded', ['--copied' => '2']);
+        $this->get('/operator')->assertOk()->assertSee('Monitoring for new mail');
+
+        $this->travel(1)->hour();
+        $this->get('/operator?status=active')->assertOk()->assertSee('Final check pending');
+        $attempt = $this->claim($job);
+        $this->get('/operator')->assertOk()->assertSee('Final check running')->assertSee($stopPath, false);
+        $this->worker($job->id, $attempt, 'failed', ['--reason' => 'copy_failed']);
+        $this->get('/operator?status=attention')->assertOk()
+            ->assertSee('Monitoring expired · final check incomplete')->assertDontSee($stopPath, false);
     }
 
     public function test_immediate_and_final_passes_keep_the_original_result_and_release_credentials(): void

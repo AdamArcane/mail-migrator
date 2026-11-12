@@ -3,10 +3,13 @@
 namespace App\Support;
 
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
 
 final class MigrationPresentation
 {
     public const FILTERS = ['attention' => 'Needs attention', 'active' => 'Active', 'waiting' => 'Waiting for connection', 'complete' => 'Complete', 'cancelled' => 'Cancelled', 'expired' => 'Expired'];
+
+    private const FOLLOW_UP_ATTENTION = ['failed', 'expired_incomplete', 'rerun_failed'];
 
     public static function filter(Builder $query, string $filter): Builder
     {
@@ -20,8 +23,59 @@ final class MigrationPresentation
             'complete' => ['test_succeeded'],
             'cancelled' => ['cancelled'],
         };
+        $followUpStates = match ($filter) {
+            'active' => MigrationMonitoring::OPEN,
+            'attention' => self::FOLLOW_UP_ATTENTION,
+            default => [],
+        };
+        if ($followUpStates !== []) {
+            return $query->where(fn (Builder $jobs) => $jobs
+                ->where(fn (Builder $initial) => $initial->whereIn('status', $states)->where('expires_at', '>', now()))
+                ->orWhere(fn (Builder $followUp) => $followUp->where('status', 'test_succeeded')->whereIn('monitoring_status', $followUpStates)));
+        }
         $query->whereIn('status', $states);
-        return in_array($filter, ['complete', 'cancelled'], true) ? $query : $query->where('expires_at', '>', now());
+        return match ($filter) {
+            'complete' => MigrationMonitoring::withoutOpenMonitoring($query)
+                ->where(fn (Builder $job) => $job->whereNull('monitoring_status')->orWhereNotIn('monitoring_status', self::FOLLOW_UP_ATTENTION)),
+            'cancelled' => $query,
+            default => $query->where('expires_at', '>', now()),
+        };
+    }
+
+    public static function followUpStatus(object $job, ?string $attemptKind): ?array
+    {
+        if ($job->status !== 'test_succeeded' || ! isset($job->monitoring_status)) {
+            return null;
+        }
+
+        return match ($job->monitoring_status) {
+            'active' => self::activeMonitoringStatus($job, $attemptKind),
+            'stopping' => ['Stopping · finishing current pass', 'progress'],
+            'stopped' => [$job->monitoring_ends_at === null ? 'Rerun stopped' : 'Monitoring stopped', 'neutral'],
+            'rerun' => [$job->monitoring_attempt_id === null ? 'Manual rerun queued' : 'Manual rerun running', 'progress'],
+            'rerun_complete' => ['Manual rerun complete', 'ready'],
+            'rerun_failed' => ['Manual rerun incomplete', 'attention'],
+            'expired' => ['Monitoring expired · final check complete', 'ready'],
+            'expired_incomplete' => ['Monitoring expired · final check incomplete', 'attention'],
+            'failed' => ['Monitoring needs attention', 'attention'],
+            default => null,
+        };
+    }
+
+    private static function activeMonitoringStatus(object $job, ?string $attemptKind): array
+    {
+        $running = $job->monitoring_attempt_id !== null;
+        $ended = $job->monitoring_ends_at !== null && Carbon::parse($job->monitoring_ends_at)->lte(now());
+        $label = match (true) {
+            $attemptKind === 'monitor_final' => 'Final check running',
+            $ended && $running => 'Finishing current pass · final check pending',
+            $ended => 'Final check pending',
+            $running => 'Copying new mail',
+            $job->monitoring_checked_at === null => 'Initial catch-up pending',
+            default => 'Monitoring for new mail',
+        };
+
+        return [$label, 'progress'];
     }
 
     public static function status(object $job): array
