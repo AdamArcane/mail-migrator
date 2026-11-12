@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use Illuminate\Support\Facades\DB;
+
 final class MigrationDestination
 {
     private const HOST = '/\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?\z/i';
@@ -21,6 +23,40 @@ final class MigrationDestination
     {
         return strlen($host) <= 253 && preg_match(self::HOST, $host)
             && strlen($login) <= 254 && preg_match(self::LOGIN, $login);
+    }
+
+    public static function savedConnection(object $job, array $scope): ?object
+    {
+        foreach (array_unique(array_filter([$job->destination_draft_id ?? null, $job->destination_mailbox_id ?? null])) as $id) {
+            $connection = MailboxConnection::find($id);
+            if (MailboxConnection::destinationUsable($connection) && MailboxConnection::matchesDestination($connection, $scope)) {
+                return $connection;
+            }
+        }
+
+        if (! ($scope['managed_destination'] ?? false)) {
+            return null;
+        }
+        $oauth = ($scope['destination_provider'] ?? 'imap') !== 'imap';
+        $saved = MailboxConnection::saved()->first(fn ($account) => ! $account->reconnect && MailboxConnection::matchesDestination($account, $scope));
+        if ($saved === null) {
+            return null;
+        }
+
+        if ($oauth) {
+            $connection = MailboxConnection::find($saved->connection_id);
+
+            return MailboxConnection::destinationUsable($connection) && MailboxConnection::matchesDestination($connection, $scope)
+                ? $connection : null;
+        }
+
+        $password = DB::table('saved_destinations')->where('id', $saved->id)
+            ->where('host', $saved->host)->where('login', $saved->login)->whereNotNull('encrypted_password');
+        if (MailboxConnection::available()) {
+            $password->where('provider', 'imap')->where('security', $saved->security);
+        }
+
+        return $password->first(['encrypted_password']);
     }
 
     public static function save(string $host, string $login, string $encrypted): void

@@ -58,23 +58,21 @@ final class OperatorWorkspaceTest extends TestCase
         $this->app->detectEnvironment(fn () => 'production');
         $this->get('/operator', $this->signInOperator())->assertOk()->assertDontSee('class="environment-label"', false);
     }
-    public function test_operator_details_show_stages_and_keep_finished_status_after_expiry(): void
+    public function test_operator_details_show_current_status_and_keep_finished_status_after_expiry(): void
     {
-        foreach (['awaiting_authorization' => 'Connection', 'awaiting_start' => 'Setup', 'preflight_running' => 'Preflight', 'preflight_failed' => 'Preflight', 'test_running' => 'Transfer & Results', 'cancel_requested' => 'Preflight'] as $status => $stage) {
-            $job = TestInvitation::issue('manual', true, 'Stage review');
+        foreach (['awaiting_authorization' => 'Awaiting authorization', 'awaiting_start' => 'Authorization needed',
+            'preflight_running' => 'Checking migration', 'preflight_failed' => 'Preflight needs review',
+            'test_running' => 'In progress', 'cancel_requested' => 'Stopping'] as $status => $label) {
+            $job = TestInvitation::issue('manual', true, 'Migration status review');
             DB::table('migration_requests')->where('id', $job['id'])->update(['status' => $status]);
-            $response = $this->get('/operator/requests/'.$job['id'], $this->signInOperator())->assertOk()
-                ->assertSee('aria-label="Breadcrumb"', false)->assertSee($job['id']);
-            $document = new \DOMDocument();
-            @$document->loadHTML($response->getContent());
-            $current = (new \DOMXPath($document))->query('//ol[@data-migration-stages]/li[@aria-current="step"]');
-            $this->assertCount(1, $current);
-            $this->assertStringContainsString($stage, $current->item(0)->textContent);
+            $this->get('/operator/requests/'.$job['id'], $this->signInOperator())->assertOk()
+                ->assertSee('aria-label="Breadcrumb"', false)->assertSee($job['id'])
+                ->assertSee($label)->assertDontSee('data-migration-stages', false);
             $this->guestOperator()->get('/operator/requests/'.$job['id'])->assertRedirect('/operator/login');
         }
         DB::table('migration_requests')->where('id', $job['id'])->update(['status' => 'test_succeeded', 'expires_at' => now()->subDay()]);
         $this->get('/operator/requests/'.$job['id'], $this->signInOperator())->assertOk()->assertSee('Migration complete')
-            ->assertDontSee('This invitation has expired or been revoked.')->assertDontSee('aria-current="step"', false);
+            ->assertDontSee('This invitation has expired or been revoked.');
     }
 
     public function test_all_operator_forms_use_workspace_navigation(): void

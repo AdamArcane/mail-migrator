@@ -6,7 +6,6 @@ use App\Support\GenericImapFolders;
 use App\Support\MailboxConnection;
 use App\Support\MigrationAttempt;
 use App\Support\MigrationPreflight;
-use App\Support\SourceMailbox;
 use App\Support\TestInvitation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\TestCase;
@@ -94,7 +93,7 @@ final class MigrationVerificationTest extends TestCase
         $this->get($sourceFlow)->assertOk()->assertSee('imap.source.example')->assertSee('source@example.com');
         $this->get($destinationFlow)->assertOk()->assertSee('imap.destination.example')->assertSee('destination@example.com');
         $imap = $this->mock(GenericImapFolders::class);
-        $imap->shouldReceive('discover')->twice()->with('imap.source.example', 'source@example.com', 'replacement-source', 993, 'tls')
+        $imap->shouldReceive('discover')->once()->with('imap.source.example', 'source@example.com', 'replacement-source', 993, 'tls')
             ->andReturn([['name' => 'INBOX', 'delimiter' => '/', 'selectable' => true]]);
         $imap->shouldReceive('discover')->once()->with('imap.destination.example', 'destination@example.com', 'replacement-destination', 993, 'tls')
             ->andReturn([]);
@@ -119,8 +118,6 @@ final class MigrationVerificationTest extends TestCase
         $this->worker($id, $verify, 'failed', ['--reason' => 'verification_check_failed'])->assertSuccessful();
 
         $this->post($setup.'/retry')->assertRedirect($setup);
-        $job = DB::table('migration_requests')->where('id', $id)->first();
-        $this->post($setup.'/start', ['source_review_token' => SourceMailbox::reviewToken($id, $job)])->assertRedirect($setup);
         $queued = DB::table('migration_requests')->where('id', $id)->first();
         $this->assertSame($draft->id, $queued->destination_draft_id);
         $this->assertFalse(json_decode($queued->test_job_scope, true)['managed_destination'] ?? false);

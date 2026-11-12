@@ -3,6 +3,7 @@
 namespace Tests;
 
 use App\Support\GoogleImapFolders;
+use App\Support\MailboxConnection;
 use App\Support\MigrationAttempt;
 use App\Support\TestInvitation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -117,7 +118,7 @@ final class RecipientExperienceTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_regular_failure_reuses_grant_without_recipient_action_or_queuing_copy(): void
+    public function test_retry_reuses_grant_and_queues_copy_only_after_preflight_passes(): void
     {
         $job = $this->failRun();
         $failed = DB::table('migration_requests')->where('id', $job->id)->first();
@@ -125,16 +126,33 @@ final class RecipientExperienceTest extends TestCase
         $this->assertNull($failed->google_token);
         $this->get('/invite/'.Crypt::decryptString($job->operator_invitation_token))->assertStatus(303);
         $this->get('/migration/'.$job->id)->assertSee('Migration needs review')->assertDontSee('<button type="submit">Reconnect', false);
-        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Review and retry')->assertDontSee('Request fresh authorization');
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Retry migration')->assertDontSee('Request fresh authorization');
+        $draft = MailboxConnection::create([
+            'provider' => 'imap', 'host' => 'mx.example.com', 'login' => 'destination@example.com',
+            'security' => 'tls', 'encrypted_password' => Crypt::encryptString('fixture-destination'),
+        ]);
+        DB::table('migration_requests')->where('id', $job->id)->update(['destination_draft_id' => $draft->id]);
         $this->provider();
-        $this->post('/operator/requests/'.$job->id.'/retry', [], $this->signInOperator())->assertStatus(303);
+        $path = '/operator/requests/'.$job->id;
+        $this->post($path.'/retry', ['auto_start_after_preflight' => 1], $this->signInOperator())->assertStatus(303);
+        $this->post($path.'/retry', ['auto_start_after_preflight' => 1], $this->signInOperator())->assertConflict();
         $retried = DB::table('migration_requests')->where('id', $job->id)->first();
-        $this->assertSame('awaiting_start', $retried->status);
+        $this->assertSame('preflight_requested', $retried->status);
         $this->assertSame($job->google_connection_id, $retried->google_connection_id);
         $this->assertSame($job->test_job_scope, $retried->test_job_scope);
         $this->assertNull($retried->approved_preflight_id);
-        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertSee('Run preflight to resume');
+        $this->get($path, $this->signInOperator())->assertSee('Copying starts automatically if these checks pass.');
         Http::assertSentCount(2);
+
+        $check = (string) Str::uuid();
+        $args = ['id' => $job->id, '--attempt' => $check];
+        $this->artisan('migrator:imap-test', $args + ['action' => 'claim-preflight-google',
+            '--scope-hash' => hash('sha256', $retried->test_job_scope)])->assertSuccessful();
+        $this->artisan('migrator:imap-test', $args + ['action' => 'heartbeat', '--phase' => 'preview'])->assertSuccessful();
+        $this->artisan('migrator:imap-test', $args + ['action' => 'progress', '--total' => '6'])->assertSuccessful();
+        $this->artisan('migrator:imap-test', $args + ['action' => 'preflight-succeeded'])->assertSuccessful();
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id,
+            'status' => 'test_requested', 'approved_preflight_id' => $check]);
     }
 
     public function test_temporary_renewal_problem_preserves_connection_and_does_not_request_recipient_consent(): void
@@ -142,7 +160,7 @@ final class RecipientExperienceTest extends TestCase
         $job = $this->failRun();
         $this->provider(503, 'temporarily_unavailable');
         $this->post('/operator/requests/'.$job->id.'/retry', [], $this->signInOperator())->assertStatus(303)
-            ->assertSessionHas('operator_notice', 'Google could not be reached. Try again shortly; the recipient does not need to reconnect.');
+            ->assertSessionHasErrors(['retry' => 'Google could not be reached. Try again shortly.']);
         $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'test_failed', 'google_refresh_token' => $job->google_refresh_token]);
     }
 
@@ -150,8 +168,12 @@ final class RecipientExperienceTest extends TestCase
     {
         $job = $this->failRun();
         $this->provider(400, 'invalid_grant');
-        $this->post('/operator/requests/'.$job->id.'/retry', [], $this->signInOperator())->assertStatus(303);
-        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'google_refresh_token' => null]);
+        $path = '/operator/requests/'.$job->id;
+        $this->post($path.'/retry', ['auto_start_after_preflight' => 1], $this->signInOperator())->assertStatus(303)
+            ->assertSessionHasErrors('retry_source');
+        $this->get($path, $this->signInOperator())->assertOk()->assertSee('Source access expired.')
+            ->assertSee('Open invitation links')->assertDontSee('Retry migration');
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'google_refresh_token' => null, 'status' => 'awaiting_start']);
         $this->get('/invite/'.Crypt::decryptString($job->operator_invitation_token))->assertStatus(303);
         $this->get('/migration/'.$job->id)->assertSee('Reconnect your Google mailbox')->assertSee('Reconnect Google mailbox');
     }

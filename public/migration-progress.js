@@ -13,7 +13,7 @@
                     if (!updated) return;
                     // Keep the fetched progress panel inside its card for the card update below.
                     if (!current.isEqualNode(updated)) current.replaceWith(updated.cloneNode(true));
-                    for (const selector of ['[data-migration-feedback]', '[data-migration-status]', '[data-migration-detail]', '[data-migration-actions]', '[data-migration-stages]', '[data-attempt-history]' ]) {
+                    for (const selector of ['[data-migration-feedback]', '[data-migration-status]', '[data-migration-detail]', '[data-migration-actions]', '[data-attempt-history]' ]) {
                         const previous = document.querySelector(selector);
                         const next = page.querySelector(selector);
                         if (previous && next && (previous.contains(document.activeElement)

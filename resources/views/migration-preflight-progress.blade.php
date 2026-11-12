@@ -26,10 +26,16 @@
         <x-tabler-icon :name="$failed ? 'alert-circle' : ($ready ? 'circle-check' : 'clock')" :size="22" />
         <div>
             <h3>{{ $headline }}</h3>
-            <p class="field-hint">Preflight is a dry run. Copying requires operator approval.</p>
+            @if (! $ready && ! $failed)
+                <p class="field-hint">{{ $job->auto_start_after_preflight
+                    ? 'Copying starts automatically if these checks pass.'
+                    : 'You can review the results before starting the copy.' }}</p>
+            @endif
         </div>
     </div>
-    <x-migration-phase-steps label="Preflight steps" :steps="[1 => 'Connect to mailboxes', 2 => 'Analyze folders', 3 => 'Review results']" :stage="$stage" :failed="$failed" />
+    @if (! $failed && ! $ready)
+        <x-migration-phase-steps label="Preflight steps" :steps="[1 => 'Connect to mailboxes', 2 => 'Analyze folders', 3 => 'Finish checks']" :stage="$stage" />
+    @endif
     @if ($failed)
         <p class="notice notice-action" role="alert">{{ (\App\Support\TestFailure::tryFrom($job->test_failure_reason ?? '') ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
     @elseif (! $ready && ! $queued)

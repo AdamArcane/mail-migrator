@@ -255,7 +255,7 @@ final class SourceMailboxTest extends TestCase
         $this->get('/migration/'.$job->id)->assertDontSee('choose a different Google mailbox');
         $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Resume migration')
             ->assertSee('Selected folder')->assertSee('destination@example.com')->assertDontSee('name="folders[]"', false)->assertDontSee('id="destination"', false);
-        $this->post('/operator/requests/'.$job->id.'/start', $this->review($job->id) + [
+        $this->post('/operator/requests/'.$job->id.'/retry', [
             'destination' => 'wrong@example.com', 'folders' => ['Wrong folder'],
         ], $this->signInOperator())->assertStatus(303);
         $this->assertSame(json_decode($scope, true), json_decode(DB::table('migration_requests')->where('id', $job->id)->value('test_job_scope'), true));
@@ -281,8 +281,8 @@ final class SourceMailboxTest extends TestCase
         $this->fakeGoogle(self::FIRST);
         $this->get('/oauth/google/callback?state='.$flow['state'].'&code=fixture')->assertStatus(303);
         $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Resume migration')->assertSee('original-user')->assertSee('Destination password')->assertDontSee('name="folders[]"', false);
-        $this->post('/operator/requests/'.$job->id.'/start', $this->review($job->id), $this->signInOperator())->assertSessionHasErrors('password');
-        $this->post('/operator/requests/'.$job->id.'/start', $this->review($job->id) + [
+        $this->post('/operator/requests/'.$job->id.'/retry', [], $this->signInOperator())->assertSessionHasErrorsIn('retry', 'password');
+        $this->post('/operator/requests/'.$job->id.'/retry', [
             'password' => 'fresh-password', 'host' => 'wrong.example.com', 'login' => 'wrong-user', 'save_destination' => true,
         ], $this->signInOperator())->assertStatus(303);
         $queued = DB::table('migration_requests')->where('id', $job->id)->first();

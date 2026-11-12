@@ -36,28 +36,6 @@ final class MigrationVerification
         return self::originalScope($job);
     }
 
-    public static function destination(object $job, array $scope): ?object
-    {
-        foreach (array_unique(array_filter([$job->destination_draft_id ?? null, $job->destination_mailbox_id ?? null])) as $id) {
-            $connection = MailboxConnection::find($id);
-            if (MailboxConnection::destinationUsable($connection) && MailboxConnection::matchesDestination($connection, $scope)) {
-                return $connection;
-            }
-        }
-
-        if (! ($scope['managed_destination'] ?? false)) {
-            return null;
-        }
-        $oauth = ($scope['destination_provider'] ?? 'imap') !== 'imap';
-        $saved = MailboxConnection::saved()->first(fn ($account) => ! $account->reconnect && MailboxConnection::matchesDestination($account, $scope));
-        if ($saved === null) {
-            return null;
-        }
-
-        return $oauth ? MailboxConnection::find($saved->connection_id)
-            : DB::table('saved_destinations')->where('id', $saved->id)->first(['encrypted_password']);
-    }
-
     /** The worker finished a comparison. Record the missing count, independent of copy statistics. */
     public static function finish(string $id, string $attempt, int $missing): bool
     {

@@ -46,7 +46,7 @@
             @if ($total === 0)
                 <p><strong>Verification complete.</strong> No messages remain to copy in the original scope.</p>
             @else
-                <p><strong>{{ number_format($total) }} {{ $total === 1 ? 'message is' : 'messages are' }} still missing from the destination.</strong></p>
+                <p class="verification-result"><strong>{{ number_format($total) }} {{ $total === 1 ? 'message is' : 'messages are' }} still missing from the destination.</strong></p>
             @endif
         @elseif (! $compact && isset($progress->failure_reason))
             <p role="alert">{{ (\App\Support\TestFailure::tryFrom($progress->failure_reason) ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
@@ -54,7 +54,7 @@
     @elseif ($showTransferTracker ?? false)
         @include('migration-transfer-progress')
     @elseif ($running || $progress)
-        @if (! $compact || ! ($job->google_oauth ?? true))<p><strong>{{ $label }}</strong></p>@endif
+        @if ((! $compact && ! ($showOperatorStatus ?? false)) || ($compact && ! ($job->google_oauth ?? true)))<p><strong>{{ $label }}</strong></p>@endif
         @if (! $compact && $job->status === 'test_failed' && isset($progress->failure_reason))
             <p role="alert">{{ (\App\Support\TestFailure::tryFrom($progress->failure_reason) ?? \App\Support\TestFailure::Interrupted)->guidance() }}</p>
         @endif
@@ -65,7 +65,7 @@
             @else
                 <p>No copy was started by this check.</p>
             @endif
-        @elseif ($total !== null)
+        @elseif ($total !== null && ! (($showOperatorStatus ?? false) && $job->status === 'test_failed'))
             <p>Messages to transfer: <strong>{{ number_format($total) }}</strong> <span class="progress-note">(preview estimate)</span></p>
             <p>
                 {{ number_format($copied) }} messages copied
@@ -81,7 +81,7 @@
         @endif
         @if ($compact && $running)
             <progress aria-label="Migration in progress"></progress>
-        @elseif (! $compact && ! in_array($job->status, ['cancel_requested', 'cancelled', 'pause_requested', 'paused'], true) && ($done || $total > 0))
+        @elseif (! $compact && ! in_array($job->status, ['cancel_requested', 'cancelled', 'pause_requested', 'paused'], true) && ($done || ($total > 0 && ($running || ! ($showOperatorStatus ?? false)))))
             <progress max="100" value="{{ $percent ?? 0 }}" aria-label="Messages copied"></progress>
         @elseif (! $compact && $running)
             <progress aria-label="{{ $label }}"></progress>

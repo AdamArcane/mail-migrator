@@ -130,7 +130,7 @@ final class MigrationPreflightTest extends TestCase
         $this->assertNull(MigrationRetry::scope($job->id));
         $this->assertNull(SourceMailbox::retrySource($job->id));
         $this->assertDatabaseMissing('migration_attempts', ['request_id' => $job->id, 'kind' => 'copy']);
-        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Estimated new messages:')
+        $this->get('/operator/requests/'.$job->id, $this->signInOperator())->assertOk()->assertSee('Estimated new messages')
             ->assertSee('12')->assertSee('Start migration')->assertDontSee('password-fixture')->assertDontSee('refresh-fixture');
         $this->artisan('migrator:imap-test', $this->args($job, 'claim-queued-google', (string) Str::uuid()))->assertExitCode(1);
         $this->post('/operator/requests/'.$job->id.'/preflight/approve', ['preflight_id' => $attempt], $this->signInOperator())->assertStatus(303);

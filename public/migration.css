@@ -339,12 +339,6 @@ body.workspace-ui { padding: 0; background: var(--canvas); color: var(--ink); fo
 .operator-modal-body .form-field { margin: 18px 0; }
 .operator-modal-body .form-actions { margin-top: 20px; }
 .operator-modal-body input[type="url"], .operator-modal-body input[name="confirmation"] { width: 100%; min-width: 0; }
-.migration-stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); list-style: none; padding: 18px 22px; margin: 0 0 24px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); gap: 12px; }
-.migration-stages li { display: flex; align-items: center; gap: 9px; font-size: 12px; color: light-dark(#687283, #aeb8c9); }
-.stage-number { display: inline-grid; place-items: center; width: 28px; height: 28px; flex-shrink: 0; border: 1px solid light-dark(#dce0e7, #434b5d); border-radius: 50%; font-weight: 700; }
-.migration-stages .stage-current { color: var(--brand); font-weight: 700; }
-.stage-current .stage-number { background: var(--primary); border-color: var(--primary); color: white; }
-.stage-complete .stage-number { background: light-dark(#edf5ef, #183629); border-color: light-dark(#d1e5d8, #39694f); color: light-dark(#24573a, #a4e2be); }
 .scope-summary { padding: 12px 18px; background: var(--canvas); border: 1px solid var(--line); border-radius: 8px; margin: 20px 0; overflow-wrap: anywhere; }
 .scope-summary p { margin: 6px 0; font-size: .875rem; }
 .danger-zone { padding-top: 20px; margin-top: 24px; border-top: 1px solid var(--line); }
@@ -420,7 +414,6 @@ body.workspace-ui { padding: 0; background: var(--canvas); color: var(--ink); fo
 @media (min-width: 901px) {
 }
 @media (max-width: 600px) {
-    .migration-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 16px; gap: 16px 10px; }
     .detail-card-heading { align-items: start; flex-direction: column; }
     .recipient-brand { padding: 20px 22px; }
     .recipient-ui button, .recipient-ui .button { max-width: 100%; white-space: normal; }
@@ -513,4 +506,45 @@ body.workspace-ui { padding: 0; background: var(--canvas); color: var(--ink); fo
 :root[data-theme] :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
     background: var(--surface);
     color: var(--ink);
+}
+
+/* Migration details */
+.skip-link:not(:focus) { clip-path: inset(50%); }
+.workspace-ui .migration-detail-flow { max-width: 67rem; }
+.migration-detail-flow .page-heading { flex-wrap: nowrap; margin-block: 0 22px; }
+.migration-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, .5fr); gap: 18px; align-items: start; }
+.migration-detail-grid--setup { grid-template-columns: minmax(0, 1fr); }
+.migration-main-card { min-width: 0; overflow-wrap: anywhere; }
+.migration-main-card .detail-card-heading { flex-flow: row wrap; align-items: center; margin-bottom: 14px; }
+.migration-main-card > :last-child { margin-bottom: 0; }
+.migration-main-card .notice { margin: 12px 0; padding: 12px 14px; }
+.migration-main-card .migration-progress > :first-child { margin-top: 0; }
+.migration-main-card .migration-progress > :last-child { margin-bottom: 0; }
+.migration-main-card .verification-result { font-size: clamp(1.1rem, 2vw, 1.4rem); line-height: 1.35; }
+.migration-retry-form { margin-top: 18px; }
+.migration-retry-form > p { margin: 0 0 14px; color: var(--muted); }
+.migration-retry-form .form-field { max-width: 25rem; margin-bottom: 14px; }
+.migration-main-card .migration-more-actions { margin-top: 22px; }
+.migration-more-actions form + .form-actions { margin-top: 14px; }
+.migration-more-actions .form-actions { column-gap: 16px; font-size: .875rem; }
+.migration-more-actions .field-hint + button { margin-top: 8px; }
+.migration-context { display: grid; gap: 10px; min-width: 0; }
+.migration-mailboxes { padding: 17px 18px; }
+.migration-mailboxes h2 { margin: 0 0 12px; font-size: 1rem; }
+.migration-mailboxes dl, .migration-mailboxes dd { margin: 0; }
+.migration-mailboxes dl > div + div { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.migration-mailboxes dt { color: var(--muted); font-size: .8125rem; }
+.migration-mailboxes dd { overflow-wrap: anywhere; font-weight: 650; }
+.migration-mailboxes dd.field-hint { font-weight: 400; }
+.migration-scope-folders { margin: 0; padding-inline-start: 20px; }
+.migration-scope-folders li + li { margin-top: 4px; }
+.migration-reference { color: var(--muted); font-size: .75rem; margin: 14px 0 0; overflow-wrap: anywhere; }
+.preflight-estimate { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.preflight-estimate strong { font-size: 1.45rem; }
+.preflight-review-details { margin-top: 16px; }
+.preflight-review-details .preflight-folder-plan { margin-bottom: 0; }
+.migration-checkbox { display: flex; align-items: baseline; gap: 9px; }
+.migration-checkbox input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--brand); }
+@media (max-width: 950px) {
+    .migration-detail-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
