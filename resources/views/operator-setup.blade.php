@@ -8,7 +8,11 @@
         @include('migration-actions-menu')
     </div>
     @php
-        [$statusLabel, $statusTone] = \App\Support\MigrationPresentation::status($job);
+        $followUpStatus = \App\Support\MigrationPresentation::followUpStatus($job, $monitoringAttemptKind);
+        [$statusLabel, $statusTone] = $followUpStatus ?? \App\Support\MigrationPresentation::status($job);
+        $followUpNeedsAttention = ($followUpStatus[1] ?? null) === 'attention';
+        $recoveringFollowUp = $job->status === 'awaiting_start'
+            && in_array($job->monitoring_status, \App\Support\MigrationMonitoring::NEEDS_ATTENTION, true);
         $canRecover = $enabled && $active && ! $job->archived_at;
         $canReconnectSource = $mailboxesAvailable && ($job->operator_source || ($job->source_provider === 'imap' && $job->imap_host && $job->imap_login));
         $showPreflight = str_starts_with($job->status, 'preflight_');
@@ -18,13 +22,14 @@
         $needsSource = ! $fresh || ! $sourceApproved || ! $retrySourceMatches || $errors->has('retry_source');
         $showRecovery = in_array($job->status, ['test_failed', 'preflight_failed', 'cancelled'], true)
             || ($job->status === 'awaiting_start' && ($retryScope !== null || $needsSource));
-        $showSourceOption = $showRecovery && $canRecover && $canReconnectSource && ! $needsSource;
+        $showSourceOption = $showRecovery && $canRecover && $canReconnectSource && ! $needsSource && ! $recoveringFollowUp;
         $showDestinationOption = $mailboxesAvailable && isset($scope['destination'])
             && (($showRecovery && $canRecover) || ($verifyScope ?? null) !== null)
+            && ! $recoveringFollowUp
             && ! ($showRecovery && ! $needsSource && ($retryNeedsDestination || $errors->has('retry_destination')));
         $showVerifyOption = ($verifyScope ?? null) !== null && ! $needsSource;
     @endphp
-    <div class="migration-detail-grid {{ $showSetupPanels ? 'migration-detail-grid--setup' : '' }}" data-migration-status data-state="{{ $job->status }}">
+    <div class="migration-detail-grid {{ $showSetupPanels ? 'migration-detail-grid--setup' : '' }}" data-migration-status data-state="{{ $job->status }}:{{ $job->monitoring_status }}">
     <section class="operator-card form-card migration-main-card" aria-labelledby="setup-heading">
         <div class="detail-card-heading">
             <h2 id="setup-heading">{{ match (true) {
@@ -35,6 +40,7 @@
                 $showPreflight => 'Preflight',
                 $job->status === 'paused' => 'Migration paused',
                 $job->status === 'cancelled' => 'Migration cancelled',
+                $followUpStatus !== null => 'Migration and follow-up',
                 default => 'Transfer result',
             } }}</h2>
             <x-migration-status-pill :tone="$statusTone" :label="$statusLabel" />
@@ -411,7 +417,7 @@
                         <p>{{ implode(', ', array_map(\App\Support\SourceFolders::displayName(...), $attemptScope['folders'])) }}</p>
                     @endif
                     @if ($attempt->failure_reason)
-                        <p>{{ \App\Support\TestFailure::from($attempt->failure_reason)->guidance() }}</p>
+                        <p>{{ \App\Support\TestFailure::tryFrom($attempt->failure_reason)?->guidance() ?? 'The worker could not finish this attempt.' }}</p>
                     @endif
                     @if ($attempt->kind === 'verify' && $attempt->messages_total !== null)
                         <p>{{ number_format($attempt->messages_total) }} missing</p>

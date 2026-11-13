@@ -526,6 +526,7 @@ body.workspace-ui { padding: 0; background: var(--canvas); color: var(--ink); fo
 .migration-main-card .detail-card-heading { flex-flow: row wrap; align-items: center; margin-bottom: 14px; }
 .migration-main-card > :last-child { margin-bottom: 0; }
 .migration-main-card .notice { margin: 12px 0; padding: 12px 14px; }
+.monitoring-warning form { margin-top: 12px; }
 .migration-main-card .migration-progress > :first-child { margin-top: 0; }
 .migration-main-card .migration-progress > :last-child { margin-bottom: 0; }
 .migration-main-card .verification-result { font-size: clamp(1.1rem, 2vw, 1.4rem); line-height: 1.35; }

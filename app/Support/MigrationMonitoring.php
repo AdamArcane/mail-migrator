@@ -11,6 +11,7 @@ final class MigrationMonitoring
 {
     public const OPEN = ['active', 'rerun', 'stopping'];
     public const KINDS = ['monitor', 'monitor_final', 'monitor_manual'];
+    public const NEEDS_ATTENTION = ['failed', 'expired_incomplete', 'rerun_failed'];
 
     public static function requests(): Builder
     {
@@ -50,6 +51,47 @@ final class MigrationMonitoring
             ->where('id', $job->active_attempt_id)->whereIn('kind', ['copy', 'verify'])->where('status', 'succeeded')->value('scope'));
     }
 
+    public static function canRecover(object $job, ?array $scope): bool
+    {
+        return config('migrator.start_policy') === 'manual'
+            && $job->start_policy === 'manual' && $job->google_oauth && $job->archived_at === null
+            && $job->status === 'test_succeeded' && in_array($job->monitoring_status, self::NEEDS_ATTENTION, true)
+            && $job->monitoring_attempt_id === null && Carbon::parse($job->expires_at)->isFuture()
+            && $scope !== null && TestJobScope::approved($scope);
+    }
+
+    public static function prepareRecovery(string $id): bool
+    {
+        return DB::transaction(function () use ($id): bool {
+            $query = self::requests()->whereIn('monitoring_status', self::NEEDS_ATTENTION)
+                ->whereNull('monitoring_attempt_id')->where('expires_at', '>', now())->where('id', $id);
+            $job = (clone $query)->first();
+            if ($job === null || ! self::canRecover($job, MigrationRetry::scope($id))) {
+                return false;
+            }
+            $side = TestFailure::tryFrom($job->monitoring_failure ?? '')?->authenticationSide();
+            $credentials = match ($side) {
+                'source' => SourceConnection::clear(),
+                'destination' => ['destination_password' => null]
+                    + (MailboxConnection::available() ? ['destination_mailbox_id' => null, 'destination_draft_id' => null] : []),
+                default => [],
+            };
+
+            return $query->where('active_attempt_id', $job->active_attempt_id)
+                ->where('monitoring_status', $job->monitoring_status)
+                ->update($credentials + ['status' => 'awaiting_start', 'approved_preflight_id' => null,
+                    'queued_at' => null, 'updated_at' => now()]) === 1;
+        });
+    }
+
+    public static function needsDestinationReconnect(object $job): bool
+    {
+        return $job->status === 'awaiting_start'
+            && in_array($job->monitoring_status, self::NEEDS_ATTENTION, true)
+            && $job->monitoring_failure === TestFailure::DestinationImapAuthenticationFailed->value
+            && ($job->destination_draft_id ?? null) === null;
+    }
+
     public static function retained(): Builder
     {
         return self::withoutOpenMonitoring(self::requests())->where('credentials_retained_until', '>', now());
@@ -57,10 +99,12 @@ final class MigrationMonitoring
 
     public static function canStart(object $job): bool
     {
+        $failure = TestFailure::tryFrom($job->monitoring_failure ?? '');
         if (config('migrator.start_policy') !== 'manual' || $job->start_policy !== 'manual'
             || ! $job->google_oauth || $job->archived_at !== null || $job->status !== 'test_succeeded'
             || ! isset($job->credentials_retained_until) || ! Carbon::parse($job->credentials_retained_until)->isFuture()
-            || in_array($job->monitoring_status, self::OPEN, true)) {
+            || in_array($job->monitoring_status, self::OPEN, true)
+            || $failure === TestFailure::ImapAuthenticationFailed || $failure?->authenticationSide() !== null) {
             return false;
         }
         $scope = self::scope($job);

@@ -20,6 +20,16 @@
         <p>Reconnect the original destination to continue with the saved folders.</p>
         <a class="button" href="{{ route('operator.mailbox.destination', ['id' => $job->id, 'reconnect' => 1], false) }}">Reconnect destination mailbox</a>
     @else
+        @if ($recoveringFollowUp && ($canReconnectSource || $mailboxesAvailable))
+            <div class="form-actions">
+                @if ($canReconnectSource)
+                    <a href="{{ route('operator.mailbox.source', ['id' => $job->id], false) }}">Reconnect source mailbox</a>
+                @endif
+                @if ($mailboxesAvailable)
+                    <a href="{{ route('operator.mailbox.destination', ['id' => $job->id, 'reconnect' => 1], false) }}">Reconnect destination mailbox</a>
+                @endif
+            </div>
+        @endif
         <form class="migration-retry-form" method="post" action="{{ route('operator.retry', ['id' => $job->id], false) }}">
             @csrf
             <p>{{ $retryScope === null

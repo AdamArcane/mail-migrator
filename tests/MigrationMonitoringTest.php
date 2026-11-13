@@ -80,6 +80,51 @@ final class MigrationMonitoringTest extends TestCase
         return $values + MigrationFollowUpSettings::get();
     }
 
+    public function test_monitoring_login_failure_shows_the_server_and_recovers_through_preflight(): void
+    {
+        $job = $this->completeCopy();
+        $path = '/operator/requests/'.$job->id;
+        $headers = $this->signInOperator();
+        $this->post($path.'/follow-up/recover', [], $headers)->assertConflict();
+        $attempt = $this->claim($job);
+        $this->worker($job->id, $attempt, 'heartbeat', ['--phase' => 'copy']);
+        $this->worker($job->id, $attempt, 'failed', ['--phase' => 'copy', '--transfer-exit' => '162']);
+
+        $this->assertDatabaseHas('migration_attempts', ['id' => $attempt, 'failure_reason' => 'destination_imap_auth_failed']);
+        $this->get($path)->assertOk()
+            ->assertSeeInOrder(['Monitoring needs attention', 'The destination IMAP server refused the mailbox login.',
+                'mx.example.com', 'Recover follow-up', 'Initial transfer complete'])
+            ->assertDontSee('destination-fixture');
+
+        $this->post($path.'/follow-up/recover', [], $headers)->assertRedirect($path);
+        $this->assertDatabaseHas('migration_attempts', ['id' => $job->active_attempt_id, 'status' => 'succeeded', 'copied' => 4]);
+        $this->get($path)->assertOk()->assertSee('Reconnect source mailbox');
+
+        DB::table('migration_requests')->where('id', $job->id)->update(['imap_password' => Crypt::encryptString('source-fixture')]);
+        \App\Support\MigrationDestination::save('mx.example.com', 'dest@example.com', Crypt::encryptString('rejected-saved-password'));
+        $this->get($path)->assertOk()->assertSee('Destination password')->assertSee('Run preflight only');
+        $this->post($path.'/retry', ['password' => 'new-destination-fixture'], $headers)->assertRedirect($path);
+        $this->assertSame('preflight_requested', $this->job($job->id)->status);
+        $this->assertSame($job->test_job_scope, $this->job($job->id)->test_job_scope);
+    }
+
+    public function test_monitoring_source_and_historical_login_failures_are_distinguished(): void
+    {
+        $job = $this->completeCopy();
+        $path = '/operator/requests/'.$job->id;
+        $attempt = $this->claim($job);
+        $this->worker($job->id, $attempt, 'failed', ['--phase' => 'copy', '--transfer-exit' => '161']);
+        $this->assertDatabaseHas('migration_attempts', ['id' => $attempt, 'failure_reason' => 'source_imap_auth_failed']);
+        $this->get($path, $this->signInOperator())->assertOk()
+            ->assertSee('The source IMAP server refused the mailbox login.')
+            ->assertSee('<strong>Source</strong> imap.example.com', false);
+
+        DB::table('migration_requests')->where('id', $job->id)->update(['monitoring_failure' => 'imap_authentication_failed']);
+        $this->get($path)->assertOk()->assertSee('The worker did not identify which server.')
+            ->assertSee('<strong>Source</strong> imap.example.com', false)
+            ->assertSee('<strong>Destination</strong> mx.example.com', false);
+    }
+
     public function test_admin_can_set_follow_up_policy_and_operator_cannot_change_it(): void
     {
         $path = '/operator/settings/migration-follow-up';

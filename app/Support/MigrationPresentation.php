@@ -9,8 +9,6 @@ final class MigrationPresentation
 {
     public const FILTERS = ['attention' => 'Needs attention', 'active' => 'Active', 'waiting' => 'Waiting for connection', 'complete' => 'Complete', 'cancelled' => 'Cancelled', 'expired' => 'Expired'];
 
-    private const FOLLOW_UP_ATTENTION = ['failed', 'expired_incomplete', 'rerun_failed'];
-
     public static function filter(Builder $query, string $filter): Builder
     {
         if ($filter === 'expired') {
@@ -25,7 +23,7 @@ final class MigrationPresentation
         };
         $followUpStates = match ($filter) {
             'active' => MigrationMonitoring::OPEN,
-            'attention' => self::FOLLOW_UP_ATTENTION,
+            'attention' => MigrationMonitoring::NEEDS_ATTENTION,
             default => [],
         };
         if ($followUpStates !== []) {
@@ -36,7 +34,7 @@ final class MigrationPresentation
         $query->whereIn('status', $states);
         return match ($filter) {
             'complete' => MigrationMonitoring::withoutOpenMonitoring($query)
-                ->where(fn (Builder $job) => $job->whereNull('monitoring_status')->orWhereNotIn('monitoring_status', self::FOLLOW_UP_ATTENTION)),
+                ->where(fn (Builder $job) => $job->whereNull('monitoring_status')->orWhereNotIn('monitoring_status', MigrationMonitoring::NEEDS_ATTENTION)),
             'cancelled' => $query,
             default => $query->where('expires_at', '>', now()),
         };

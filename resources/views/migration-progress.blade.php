@@ -17,7 +17,7 @@
         $job->status === 'cancelled' => 'Migration cancelled',
         $job->status === 'pause_requested' => 'Pausing migration',
         $job->status === 'paused' => 'Migration paused',
-        $done => 'Migration complete',
+        $done => $showMonitoring ? 'Initial transfer complete' : 'Migration complete',
         $job->status === 'test_failed' => 'Migration needs review',
         $job->status === 'test_requested' => 'Waiting to start',
         $phase === 'copy' => 'Copying messages',
@@ -28,6 +28,9 @@
     if ($compact && $job->status === 'test_running') $label = 'Migration in progress';
 @endphp
 <section id="migration-progress" class="migration-progress" data-poll="{{ $poll ? 'true' : 'false' }}" aria-label="Migration progress" aria-live="polite">
+    @if ($showMonitoring && ($followUpNeedsAttention ?? false))
+        @include('migration-monitoring')
+    @endif
     @if (! $compact && empty($job->archived_at) && in_array($job->status, ['preflight_requested', 'preflight_running', 'preflight_ready', 'preflight_failed'], true))
         @include('migration-preflight-progress')
     @elseif ($verification)
@@ -91,7 +94,7 @@
         @if (! $compact && $phase === 'rerun' && $running)<p>Copy finished. Checking that no additional copies are needed.</p>@endif
         @if (! $compact && $progress?->progress_updated_at && $running)<p class="progress-note">Last progress update <x-display-date :value="$progress->progress_updated_at" /></p>@endif
     @endif
-    @if ($showMonitoring)
+    @if ($showMonitoring && ! ($followUpNeedsAttention ?? false))
         @include('migration-monitoring')
     @endif
     @if ($canStartFollowUp ?? false)

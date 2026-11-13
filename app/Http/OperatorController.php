@@ -153,7 +153,8 @@ final class OperatorController
         $verifyScope = $enabled && $fresh ? MigrationVerification::eligible($preflightJob) : null;
         $verifyDestination = $verifyScope === null ? null : MigrationDestination::savedConnection($preflightJob, $verifyScope);
         $savedRetryScope = MigrationRetry::eligibleScope($preflightJob, $retryScope);
-        $retryDestination = $savedRetryScope === null ? null : MigrationDestination::savedConnection($preflightJob, $savedRetryScope);
+        $retryDestination = $savedRetryScope === null || MigrationMonitoring::needsDestinationReconnect($preflightJob)
+            ? null : MigrationDestination::savedConnection($preflightJob, $savedRetryScope);
         $retryDestinationMissing = $savedRetryScope !== null && ($savedRetryScope['managed_destination'] ?? false)
             && $retryDestination === null;
         $preflight = DB::table('migration_attempts')->where('id', $preflightJob->active_attempt_id)
@@ -166,6 +167,7 @@ final class OperatorController
             'job' => $job,
             'followUpSettings' => MigrationFollowUpSettings::get(),
             'canStartFollowUp' => MigrationMonitoring::canStart($preflightJob),
+            'canRecoverFollowUp' => MigrationMonitoring::canRecover($preflightJob, $retryScope),
             'monitoringAttemptKind' => $job->monitoring_attempt_id === null ? null : DB::table('migration_attempts')
                 ->where('request_id', $id)->where('id', $job->monitoring_attempt_id)->value('kind'),
             'retryScope' => $retryScope,
@@ -614,6 +616,15 @@ final class OperatorController
         return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
     }
 
+    public function recoverFollowUp(Request $request, string $id): RedirectResponse
+    {
+        $this->authorize($request);
+        abort_unless(MigrationMonitoring::prepareRecovery($id), 409, 'This follow-up is no longer eligible for recovery. Refresh its details.');
+        $request->session()->flash('operator_notice', 'Check the original mailbox connections, then run preflight to resume.');
+
+        return new RedirectResponse(route('operator.setup', ['id' => $id], false), 303);
+    }
+
     public function pause(Request $request, string $id): RedirectResponse
     {
         $this->authorize($request);
@@ -694,7 +705,8 @@ final class OperatorController
         abort_unless($connection->google_connection_id === $job->google_connection_id
             && ($scope === null || SourceConnection::matchesScope($connection, $scope)), 409, 'The source connection changed. Reopen migration details.');
 
-        $destination = $scope === null ? null : MigrationDestination::savedConnection($job, $scope);
+        $destination = $scope === null || MigrationMonitoring::needsDestinationReconnect($job)
+            ? null : MigrationDestination::savedConnection($job, $scope);
         $oauth = ($scope['destination_provider'] ?? 'imap') !== 'imap';
         $password = $destination->encrypted_password ?? null;
         if ($oauth) {

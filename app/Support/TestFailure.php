@@ -23,6 +23,8 @@ enum TestFailure: string
     case ImapConnectionFailed = 'imap_connection_failed';
     case ImapTlsFailed = 'imap_tls_failed';
     case ImapAuthenticationFailed = 'imap_authentication_failed';
+    case SourceImapAuthenticationFailed = 'source_imap_auth_failed';
+    case DestinationImapAuthenticationFailed = 'destination_imap_auth_failed';
     case DestinationQuota = 'destination_quota';
     case DestinationStoreFailed = 'destination_store_failed';
     case SourceReadFailed = 'source_read_failed';
@@ -36,13 +38,24 @@ enum TestFailure: string
             6, 129, 130, 137, 143, 152 => self::Interrupted,
             10, 101, 102 => self::ImapConnectionFailed,
             12 => self::ImapTlsFailed,
-            16, 161, 162 => self::ImapAuthenticationFailed,
+            16 => self::ImapAuthenticationFailed,
+            161 => self::SourceImapAuthenticationFailed,
+            162 => self::DestinationImapAuthenticationFailed,
             21 => self::FolderMissing,
             113 => self::DestinationQuota,
             114, 119 => self::DestinationStoreFailed,
             115 => self::SourceReadFailed,
             116, 117 => self::ImapFolderFailed,
             118 => self::TransferLimit,
+            default => null,
+        };
+    }
+
+    public function authenticationSide(): ?string
+    {
+        return match ($this) {
+            self::SourceImapAuthenticationFailed => 'source',
+            self::DestinationImapAuthenticationFailed => 'destination',
             default => null,
         };
     }
@@ -68,7 +81,9 @@ enum TestFailure: string
             self::AuthorizationFailed => 'Source access could not be renewed. Retry the saved connection if available; ask the recipient to reconnect only if access is no longer valid.',
             self::ImapConnectionFailed => 'The worker could not open or keep an IMAP connection to a mailbox.',
             self::ImapTlsFailed => 'The worker could not establish a secure IMAP connection to a mailbox.',
-            self::ImapAuthenticationFailed => 'An IMAP server refused the mailbox login.',
+            self::ImapAuthenticationFailed => 'An IMAP server refused the mailbox login. The worker did not identify which server.',
+            self::SourceImapAuthenticationFailed => 'The source IMAP server refused the mailbox login.',
+            self::DestinationImapAuthenticationFailed => 'The destination IMAP server refused the mailbox login.',
             self::DestinationQuota => 'The destination mailbox reported that its storage quota was exceeded.',
             self::DestinationStoreFailed => 'The destination IMAP server could not store a message.',
             self::SourceReadFailed => 'The worker could not fetch a message from the source IMAP server.',

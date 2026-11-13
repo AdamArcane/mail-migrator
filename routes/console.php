@@ -512,8 +512,10 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
             $retainedUntil = $action === 'succeeded' && $kind === 'copy'
                 ? MigrationCredentialRetention::deadline($job, TestJobScope::decode($active->scope), $copyLimits['retention_hours'] ?? 0) : null;
             if ($activateMonitoring) {
-                $result += ['monitoring_status' => 'active', 'monitoring_due_at' => $now,
+                $result += ['monitoring_status' => 'active', 'monitoring_due_at' => $now, 'monitoring_failure' => null,
                     'monitoring_ends_at' => $now->copy()->addHours($job->monitoring_hours)];
+            } elseif ($action === 'succeeded' && $kind === 'copy' && in_array($job->monitoring_status, MigrationMonitoring::NEEDS_ATTENTION, true)) {
+                $result += ['monitoring_status' => null, 'monitoring_failure' => null];
             }
             $credentials = match (true) {
                 $activateMonitoring || $retainedUntil !== null => ['credentials_retained_until' => $retainedUntil]
