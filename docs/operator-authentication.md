@@ -64,8 +64,8 @@ Production (`APP_ENV=production`) requires HTTPS and always uses Secure session
 cookies, even if a development environment set `SESSION_SECURE_COOKIE=false`.
 Cookies are HttpOnly by default. Keep a persistent shared session/cache backend
 when running multiple web instances so authentication and throttling agree.
-The native listener trusts forwarded HTTPS scheme information only from loopback
-(`127.0.0.1` and `::1`), where Tailscale Serve connects. Forwarded host and client
-identity headers do not grant access. Keep the configured application URL/host
-and trusted ingress correct. This change
-does not publish public ingress or remove existing infrastructure access controls.
+The app trusts the forwarded HTTPS scheme and client IP from loopback and the
+exact proxy addresses configured in `MIGRATOR_TRUSTED_PROXIES`. The proxy must
+replace incoming values for both headers. Laravel checks the host against
+`APP_URL` and uses the operator session to authorize access. See the
+[HTTPS reverse proxy instructions](deployment.md#https-reverse-proxy).

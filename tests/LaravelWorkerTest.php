@@ -6,6 +6,7 @@ use App\Jobs\DispatchMigration;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 final class LaravelWorkerTest extends TestCase
 {
@@ -18,11 +19,27 @@ final class LaravelWorkerTest extends TestCase
         $this->app->useStoragePath($temporary);
         try {
             $this->assertTrue(\App\Support\RuntimeHealth::report()['dispatcher_disabled']);
+            $this->get('/up')->assertOk();
+            $this->get('/ready')->assertStatus(503)->assertExactJson(['status' => 'unavailable']);
             \App\Support\RuntimeHealth::heartbeat('scheduler');
             \App\Support\RuntimeHealth::heartbeat('queue');
             $this->assertSame(['dispatcher_failed' => false, 'dispatcher_disabled' => false], \App\Support\RuntimeHealth::report());
+            $this->get('/ready')->assertOk()
+                ->assertHeaderContains('Cache-Control', 'no-store')
+                ->assertExactJson(['status' => 'ready']);
             touch($temporary.'/framework/runtime/queue.heartbeat', time() - 181);
             $this->assertTrue(\App\Support\RuntimeHealth::report()['dispatcher_disabled']);
+            $this->get('/ready')->assertStatus(503)->assertExactJson(['status' => 'unavailable']);
+
+            \App\Support\RuntimeHealth::heartbeat('queue');
+            DB::table('failed_jobs')->insert([
+                'uuid' => 'fixture-outage', 'connection' => 'database', 'queue' => 'migrations',
+                'payload' => 'fixture-private-payload', 'exception' => 'fixture exception',
+            ]);
+            $this->get('/ready')->assertStatus(503)->assertExactJson(['status' => 'unavailable']);
+            DB::table('failed_jobs')->delete();
+            Schema::drop('failed_jobs');
+            $this->get('/ready')->assertStatus(503)->assertExactJson(['status' => 'unavailable']);
         } finally {
             $this->app->useStoragePath($original);
             \Illuminate\Support\Facades\File::deleteDirectory($temporary);

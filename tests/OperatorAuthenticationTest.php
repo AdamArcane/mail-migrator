@@ -116,6 +116,27 @@ final class OperatorAuthenticationTest extends TestCase
         $this->get('/operator', ['X-Forwarded-Proto' => 'https'])->assertRedirect('http://localhost/operator/login');
     }
 
+    public function test_only_configured_proxies_can_forward_the_client_address_and_scheme(): void
+    {
+        config(['trustedproxy.proxies' => ['127.0.0.1', '::1', '192.0.2.10']]);
+        \Illuminate\Support\Facades\Route::get('/proxy-fixture', fn (\Illuminate\Http\Request $request) => [
+            'ip' => $request->ip(),
+            'secure' => $request->isSecure(),
+            'host' => $request->getHost(),
+        ]);
+        $headers = [
+            'X-Forwarded-For' => '198.51.100.25',
+            'X-Forwarded-Proto' => 'https',
+            'X-Forwarded-Host' => 'unexpected.example',
+        ];
+
+        $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.10'])
+            ->get('http://localhost/proxy-fixture', $headers)
+            ->assertExactJson(['ip' => '198.51.100.25', 'secure' => true, 'host' => 'localhost']);
+        $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.11'])
+            ->get('http://localhost/proxy-fixture', $headers)
+            ->assertExactJson(['ip' => '192.0.2.11', 'secure' => false, 'host' => 'localhost']);
+    }
 
     public function test_login_upgrades_an_http_destination_from_an_existing_session(): void
     {

@@ -22,6 +22,9 @@ def interrupt(signum, frame):
 def command_for(run, destination, arguments):
     # Keep TLS's explicit hostname checks while connecting only to private relays.
     arguments = list(arguments)
+    batched = arguments[:1] == [runtime.BATCH_COPY]
+    if batched:
+        arguments.pop(0)
     for side in (1, 2):
         option = '--host' + str(side)
         arguments[arguments.index(option) + 1] = '127.0.0.1'
@@ -42,6 +45,8 @@ shift
 sleep .3
 exec imapsync "$@"
 '''
+    if batched:
+        shell = shell.replace('exec imapsync', 'exec /usr/bin/perl /opt/arcane/imapsync-batch')
     return ['/bin/sh', '-ec', shell, 'imapsync', str(run), *arguments]
 
 
@@ -56,7 +61,7 @@ def execute(run, request):
               '--oauthaccesstoken1', '--oauthaccesstoken2', '--sslargs1', '--sslargs2', '--exitwhenover', '--f1f2', '--search', '--sep2'}
     flags = {'--ssl1', '--ssl2', '--tls1', '--tls2', '--noautomap', '--noexpunge1', '--noexpunge2', '--noresyncflags',
              '--nolog', '--noreleasecheck', '--nosslcheck', '--justlogin', '--justfolderlists', '--dry', '--skipcrossduplicates', '--debuglist'}
-    index = 0
+    index = int(arguments[:1] == [runtime.BATCH_COPY])
     while index < len(arguments):
         value = arguments[index]
         if value in valued:

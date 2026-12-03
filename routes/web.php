@@ -7,6 +7,8 @@ use App\Http\EmbeddedInvitationController;
 use App\Http\OperatorController;
 use App\Http\OperatorPreferencesController;
 use App\Http\AdminSettingsController;
+use App\Http\HostedBillingController;
+use App\Http\HostedRegistrationController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/invite/{token}', [ClientMigrationController::class, 'invite'])
@@ -45,8 +47,16 @@ Route::get('/embed/{token}', EmbeddedInvitationController::class)
 Route::get('/operator/login', [App\Http\OperatorAuthController::class, 'form'])->name('login');
 Route::post('/operator/login', [App\Http\OperatorAuthController::class, 'login'])->middleware('throttle:20,1')->name('login.submit');
 Route::post('/operator/logout', [App\Http\OperatorAuthController::class, 'logout'])->name('logout');
+Route::get('/operator/register', [HostedRegistrationController::class, 'form'])->name('hosted.register');
+Route::post('/operator/register', [HostedRegistrationController::class, 'register'])
+    ->middleware('throttle:8,1')->name('hosted.register.submit');
+Route::post('/billing/stripe/webhook', [HostedBillingController::class, 'webhook'])
+    ->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class);
 
 Route::middleware(App\Http\OperatorSession::class)->group(function (): void {
+Route::get('/operator/settings/billing', [HostedBillingController::class, 'index'])->name('admin.billing');
+Route::post('/operator/settings/billing/checkout', [HostedBillingController::class, 'checkout'])
+    ->middleware('throttle:6,1')->name('admin.billing.checkout');
 Route::get('/operator/overview', [OperatorController::class, 'overview'])->name('operator.overview');
 Route::get('/operator/preferences', [OperatorPreferencesController::class, 'edit'])->name('operator.preferences');
 Route::post('/operator/preferences', [OperatorPreferencesController::class, 'update'])->name('operator.preferences.save');

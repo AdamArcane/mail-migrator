@@ -222,10 +222,15 @@ run_phase() {
     local phase=$1
     shift
     local logfile="$run/$phase.log" rc=0
+    local engine=()
+    if [[ "$phase" == copy && "${ARCANE_IMAP_BATCHING:-0}" == 1 ]]; then
+        engine=(--arcane-batch-copy)
+    fi
     failure="${phase}_failed"
     if [[ "$phase" == verify ]]; then failure=verification_check_failed; fi
     python3 worker/run-phase.py "$request_id" "$attempt_id" "$name" "$run" "$phase" \
         python3 worker/runtime.py run "$name" "$run" "$d/$dest_credential" "$source_host" "$dest_host" \
+        "${engine[@]}" \
         --host1 "$source_host" --port1 1993 --user1 "$source_user" \
         "${source_auth_args[@]}" "${source_tls_args[@]}" \
         --sslargs1 SSL_verify_mode=1 --sslargs1 SSL_verifycn_scheme=imap \
@@ -247,6 +252,7 @@ run_phase() {
         return "$rc"
     fi
     if [[ "$phase" != login ]]; then
+        grep -E '^IMAP batch summary: [0-9]+ messages in [0-9]+ batches$' "$logfile" || true
         grep -E '^(Folders synced +: [0-9]+/[0-9]+ synced|Messages (transferred|skipped|deleted on host[12]|found duplicate on host[12]|found in host[12] not in host[12]) +: [0-9]+|Final difference host2 - host1 +: [-0-9]+ messages)' "$logfile" || true
         if ! grep -Eq "^Folders synced +: ${selected_folder_count}/${selected_folder_count} synced" "$logfile"; then
             if [[ "$phase" == preview ]] && grep -Eq '^Folders synced +: [0-9]+/[0-9]+ synced' "$logfile"; then

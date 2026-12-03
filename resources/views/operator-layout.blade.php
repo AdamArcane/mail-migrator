@@ -21,9 +21,12 @@
             @php($mailboxesSelected = request()->routeIs('operator.destinations*', 'operator.mailbox.saved') || trim($__env->yieldContent('workspace-section')) === 'destinations')
             @foreach ([['operator.overview', 'Overview', 'overview', 'dashboard'], ['operator.index', 'Migrations', 'migrations', 'arrows-exchange'], ['operator.destinations', 'Mailboxes', 'destinations', 'inbox'], ['admin.settings', 'Settings', 'settings', 'settings']] as [$route, $label, $section, $icon])
                 @continue($section === 'settings' && auth()->user()?->role !== 'admin')
-                @php($selected = match ($section) { 'overview' => request()->routeIs('operator.overview'), 'destinations' => $mailboxesSelected, 'settings' => request()->routeIs('admin.*'), default => ! $mailboxesSelected && request()->routeIs('operator.*') && ! request()->routeIs('operator.overview', 'operator.preferences') })
+                @php($selected = match ($section) { 'overview' => request()->routeIs('operator.overview'), 'destinations' => $mailboxesSelected, 'settings' => request()->routeIs('admin.*') && ! request()->routeIs('admin.billing'), default => ! $mailboxesSelected && request()->routeIs('operator.*') && ! request()->routeIs('operator.overview', 'operator.preferences') })
                 <a href="{{ route($route, absolute: false) }}"@if($selected) aria-current="page"@endif><x-tabler-icon :name="$icon" :size="20" />{{ $label }}</a>
             @endforeach
+            @if (\App\Support\HostedWorkspace::enabled() && auth()->user()?->role === 'admin')
+                <a href="{{ route('admin.billing', absolute: false) }}"@if(request()->routeIs('admin.billing')) aria-current="page"@endif>Billing</a>
+            @endif
     </nav>
     <div class="workspace-footer" id="workspace-account">
         @auth

@@ -185,3 +185,12 @@ See [production migration preflight](docs/production-preflight.md) and
 See [recipient flow and connection reuse](docs/recipient-experience.md).
 
 See [generic IMAP sources](docs/generic-imap-source.md) and the [remaining feature gaps](docs/roadmap.md).
+
+## Editions and license
+
+Run the self-hosted edition with the setup above. The [hosted pilot](docs/hosted-pilot.md)
+adds workspace registration and prepaid mailbox credits to separately managed
+installations.
+
+Application source is available under the [MIT License](LICENSE). Bundled
+third-party components retain their own license notices.

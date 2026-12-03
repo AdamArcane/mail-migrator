@@ -20,7 +20,9 @@ spec.loader.exec_module(runtime)
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--runtime', choices=('native', 'sidecar'), default='native')
-    selected = parser.parse_args().runtime
+    parser.add_argument('--batch-engine', action='store_true')
+    options = parser.parse_args()
+    selected = options.runtime
     os.environ['ARCANE_WORKER_RUNTIME'] = selected
     root = runtime.secret_root()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -101,7 +103,8 @@ def main():
                           'SSL_ca_file=/source-credentials/ca.pem'):
                 arguments += [f'--sslargs{side}', value]
         runtime.validate_run(name, run, destination, hosts)
-        command = ['python3', str(ROOT / 'worker/runtime.py'), 'run', name, str(run), str(destination), *hosts, *arguments]
+        engine = [runtime.BATCH_COPY] if options.batch_engine else []
+        command = ['python3', str(ROOT / 'worker/runtime.py'), 'run', name, str(run), str(destination), *hosts, *engine, *arguments]
         response = subprocess.run(command, capture_output=True, text=True, timeout=30)
         if response.returncode != 0 or sorted(logins) != [0, 1]:
             raise AssertionError('Sandboxed IMAP login fixture failed: ' + response.stdout[-600:] + response.stderr[-600:])

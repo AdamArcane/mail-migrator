@@ -13,6 +13,23 @@ original backend and its isolation requirements.
 - Run a connection-only check first, then copy the test folder from source to destination. Keep all source data and destination data intact. Supply credentials through per-run private files on tmpfs or an equivalent secret channel supported by the reviewed CLI. Avoid secrets in arguments, environment dumps and logs. Pass arguments as an array, disable verbose/raw IMAP traces and retain only sanitized counts and exit categories.
 - Compare folder and message counts, sample flags, dates and attachments, rerun to verify duplicate handling, and check that interruption and bad credentials produce a visible, sanitized failure. Revoke the test credentials after validation. [imapsync documentation](https://imapsync.lamiral.info/)
 
+## IMAP batching
+
+Set `ARCANE_IMAP_BATCHING=true` to test batching on future copy attempts.
+The isolated worker builds a copy-engine variant from the checksum-verified
+imapsync source. It retains the normal preflight, folder selection, duplicate
+comparison and verification phases.
+
+The worker can fetch and append up to 16 messages, bounded to 4 MiB per batch.
+The destination must advertise MULTIAPPEND, LITERAL+ and UIDPLUS. The worker
+uses individual transfers for unsupported capabilities or messages outside the
+batch limits. A tagged rejection also falls back to individual copies. When a
+batch write loses its confirmation, the job stops and a fresh destination
+comparison is required before retrying the original scope.
+
+The worker log records the total count of messages committed in batches. Test
+with disposable mailboxes before enabling the option on a production worker.
+
 ## Queue contract
 
 - Introduce a separate transfer record with validated source and destination references, authorization type and credential reference. Keep mock requests outside the real queue. Require authorization on each endpoint and freeze the selected endpoints before queuing.

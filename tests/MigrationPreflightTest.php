@@ -129,6 +129,39 @@ final class MigrationPreflightTest extends TestCase
             ->assertOk()->assertSee('New mail will be copied for 48 hours');
     }
 
+    public function test_hosted_worker_requires_a_credit_at_claim_and_leaves_preflight_available(): void
+    {
+        config(['hosted.enabled' => true, 'migrator.preflight_required' => false]);
+        $job = $this->job();
+        $check = $this->ready($job);
+        $path = '/operator/requests/'.$job->id;
+        $this->get($path, $this->signInOperator())->assertOk()->assertSee('A mailbox credit is required');
+        $this->post($path.'/preflight/approve', ['preflight_id' => $check], $this->signInOperator())
+            ->assertSessionHasErrors('credits');
+
+        DB::table('hosted_credit_orders')->insert([
+            'id' => (string) Str::uuid(), 'credits' => 1, 'livemode' => false, 'stripe_payment_intent' => 'pi_fixture',
+            'created_at' => now(), 'paid_at' => now(),
+        ]);
+        $this->post($path.'/preflight/approve', ['preflight_id' => $check], $this->signInOperator())->assertStatus(303);
+
+        DB::table('hosted_payment_holds')->insert([
+            'stripe_payment_intent' => 'pi_fixture', 'reason' => 'charge.refunded', 'created_at' => now(),
+        ]);
+        $this->artisan('migrator:imap-test', $this->args($job, 'claim-queued-google', (string) Str::uuid()))->assertExitCode(1);
+        $this->assertDatabaseHas('migration_requests', ['id' => $job->id, 'status' => 'preflight_ready']);
+        $this->assertDatabaseEmpty('hosted_credit_usage');
+
+        DB::table('hosted_payment_holds')->where('stripe_payment_intent', 'pi_fixture')->delete();
+        $this->post($path.'/preflight/approve', ['preflight_id' => $check], $this->signInOperator())->assertStatus(303);
+        $copy = (string) Str::uuid();
+        $this->artisan('migrator:imap-test', $this->args($job, 'claim-queued-google', $copy))->assertSuccessful();
+        $this->assertDatabaseHas('hosted_credit_usage', ['migration_id' => $job->id, 'livemode' => false]);
+        $this->assertSame(0, \App\Support\HostedCredits::balance());
+        $this->assertTrue(\App\Support\HostedCredits::covers($job->id));
+        $this->assertFalse(\App\Support\HostedCredits::covers((string) Str::uuid()));
+    }
+
     public function test_checks_never_queue_or_claim_a_copy_without_explicit_approval(): void
     {
         $job = $this->job();

@@ -5,4 +5,10 @@
 <form method="post" action="{{ route('login.submit', absolute: false) }}">@csrf
 <p><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" required autofocus></p>
 <p><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required></p>
-<button class="button" type="submit">Sign in</button></form><p>Contact your administrator if you need access or a password reset.</p></section></main></body></html>
+<button class="button" type="submit">Sign in</button></form>
+@if(\App\Support\HostedWorkspace::signupOpen())
+<p><a href="{{ route('hosted.register', absolute: false) }}">Set up your hosted account</a></p>
+@else
+<p>Contact your administrator if you need access or a password reset.</p>
+@endif
+</section></main></body></html>

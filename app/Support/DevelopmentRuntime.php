@@ -118,7 +118,9 @@ final class DevelopmentRuntime
         pcntl_signal(SIGTERM, fn () => $this->stopping = true);
         pcntl_signal(SIGINT, fn () => $this->stopping = true);
         $commands = [
-            'web' => [PHP_BINARY, '-d', 'opcache.enable=0', '-S', $host.':'.$port, '-t', public_path(), base_path('ops/dev-router.php')],
+            // The CLI web server omits process env from $_SERVER. Laravel reads the storage override from $_ENV.
+            'web' => [PHP_BINARY, '-d', 'variables_order=EGPCS', '-d', 'opcache.enable=0', '-S', $host.':'.$port,
+                '-t', public_path(), base_path('ops/dev-router.php')],
             'queue' => [PHP_BINARY, base_path('artisan'), 'queue:listen', 'database', '--queue=migrations', '--sleep=3', '--tries=1', '--timeout=25400'],
             'scheduler' => [PHP_BINARY, base_path('artisan'), 'schedule:work'],
         ];

@@ -6,6 +6,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -14,7 +15,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 def main():
     config = json.loads(subprocess.check_output(['docker', 'compose', '-f', str(ROOT / 'compose.yaml'),
-                                                'config', '--format', 'json'], cwd=ROOT, text=True))
+                                                'config', '--no-env-resolution', '--format', 'json'],
+                                               cwd=ROOT, text=True))
     transfer_image = config['name'] + '-transfer'
     project = 'arcane-fixture-' + uuid.uuid4().hex[:8]
     config['name'] = project
@@ -51,19 +53,28 @@ def main():
             return subprocess.check_output([*prefix, *arguments], cwd=ROOT, text=True, timeout=timeout)
 
         try:
-            compose('run', '--rm', '--no-deps', 'app', 'php', 'artisan', 'migrate', '--force')
+            compose('run', '--rm', '--no-deps', '--user', 'www-data', 'app', 'php', 'artisan', 'migrate', '--force')
             compose('up', '-d', '--no-build')
-            request = urllib.request.Request('http://127.0.0.1:' + str(port) + '/up',
-                                             headers={'Host': 'localhost:' + str(port)})
-            assert urllib.request.urlopen(request).status == 200
+            origin = f'http://127.0.0.1:{port}'
+            headers = {'Host': f'localhost:{port}'}
+            readiness = urllib.request.Request(origin + '/ready', headers=headers)
             deadline = time.monotonic() + 75
             while time.monotonic() < deadline:
-                health = json.loads(compose('exec', '-T', '-u', 'www-data', 'queue', 'php', 'artisan', 'migrator:runtime-health'))
-                if health == {'dispatcher_failed': False, 'dispatcher_disabled': False}:
-                    break
+                try:
+                    with urllib.request.urlopen(readiness, timeout=5) as response:
+                        assert json.load(response) == {'status': 'ready'}
+                        break
+                except urllib.error.HTTPError as error:
+                    if error.code != 503:
+                        raise
+                    error.close()
+                except urllib.error.URLError:
+                    pass
                 time.sleep(1)
             else:
                 raise AssertionError('Packaged Laravel runtime did not become healthy.')
+            with urllib.request.urlopen(urllib.request.Request(origin + '/up', headers=headers), timeout=5) as response:
+                assert response.status == 200
             print('Docker distribution: web, scheduler and Laravel queue passed.', flush=True)
             print(compose('exec', '-T', '-u', 'www-data', 'queue', 'python3', 'tests/native_worker_smoke.py',
                           '--runtime', 'sidecar'), end='', flush=True)

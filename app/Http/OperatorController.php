@@ -4,6 +4,8 @@ namespace App\Http;
 
 use App\Support\GoogleImapFolders;
 use App\Support\CopyControls;
+use App\Support\HostedCredits;
+use App\Support\HostedWorkspace;
 use App\Support\MigrationDestination;
 use App\Support\MigrationMonitoring;
 use App\Support\MigrationFollowUpSettings;
@@ -184,7 +186,8 @@ final class OperatorController
             'credentialError' => $credentialError,
             'copyLimits' => $job->archived_at === null && $active && $fresh ? \App\Support\WorkerLimits::forRequest($job) : null,
             'preflightCurrent' => $job->archived_at === null ? \App\Support\MigrationPreflight::current($preflightJob, $preflightJob->active_attempt_id) : null,
-            'preflightRequired' => $retryScope === null || isset($retryScope['folder_tree']) || (bool) config('migrator.preflight_required', true),
+            'preflightRequired' => HostedWorkspace::enabled() || $retryScope === null || isset($retryScope['folder_tree']) || (bool) config('migrator.preflight_required', true),
+            'hasMailboxCredit' => $job->status !== 'preflight_ready' || HostedCredits::covers($id),
             'preflight' => $preflight,
             'verifyScope' => $verifyScope,
             'verifyNeedsPassword' => $verifyScope !== null && ($verifyScope['managed_destination'] ?? false)
@@ -466,7 +469,7 @@ final class OperatorController
         }
         $save = $adding && ($input['save_destination'] ?? false);
         $draftId = $vmOverride || isset($connected[$input['destination']]) ? $draft->id : null;
-        $preflight = isset($scope['folder_tree']) || (bool) config('migrator.preflight_required', true);
+        $preflight = HostedWorkspace::enabled() || isset($scope['folder_tree']) || (bool) config('migrator.preflight_required', true);
         $autoStart = $preflight && $request->boolean('auto_start_after_preflight');
         DB::transaction(function () use ($id, $connection, $scope, $encrypted, $save, $preflight, $autoStart, $oauth, $security, $draftId, $monitoringHours): void {
             $now = now();
@@ -537,6 +540,9 @@ final class OperatorController
                 && $job->active_attempt_id === $input['preflight_id']
                 && \App\Support\MigrationPreflight::current($job, $input['preflight_id']) !== null,
                 409, 'The preflight is no longer current. Run preflight again before approving.');
+            if (! HostedCredits::covers($id)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['credits' => 'A mailbox credit is required to start this migration.']);
+            }
             $updated = DB::table('migration_requests')->where('id', $id)->where('status', 'preflight_ready')
                 ->whereNull('archived_at')
                 ->where('google_connection_id', $job->google_connection_id)->where('active_attempt_id', $input['preflight_id'])

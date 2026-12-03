@@ -25,6 +25,7 @@ final class DispatchMigration implements ShouldQueue, ShouldBeUnique
         $process->setEnv([
             'ARCANE_WORKER_ROOT' => config('migrator.worker_root'),
             'ARCANE_WORKER_RUNTIME' => config('migrator.worker_runtime'),
+            'ARCANE_IMAP_BATCHING' => config('migrator.imap_batching') ? '1' : '0',
         ]);
         $process->setTimeout(25230);
         $process->disableOutput();

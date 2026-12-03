@@ -11,7 +11,7 @@ final class MigrationPreflight
 
     public static function required(object $job): bool
     {
-        if (isset(TestJobScope::decode($job->test_job_scope)['folder_tree'])) {
+        if (HostedWorkspace::enabled() || isset(TestJobScope::decode($job->test_job_scope)['folder_tree'])) {
             return true;
         }
         return (bool) config('migrator.preflight_required', true)
@@ -103,7 +103,8 @@ final class MigrationPreflight
                 'valid_until' => now()->addSeconds(self::VALID_SECONDS)->min(\Illuminate\Support\Carbon::parse($job->expires_at)),
             ]);
             if ($job->auto_start_after_preflight && $job->google_oauth && $job->start_policy === 'manual'
-                && config('migrator.start_policy') === 'manual' && self::current($job, $attempt) !== null) {
+                && config('migrator.start_policy') === 'manual' && self::current($job, $attempt) !== null
+                && HostedCredits::covers($id)) {
                 DB::table('migration_requests')->where('id', $id)->update([
                     'status' => 'test_requested', 'approved_preflight_id' => $attempt, 'queued_at' => now(), 'updated_at' => now(),
                 ]);

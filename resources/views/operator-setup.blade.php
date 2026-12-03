@@ -56,7 +56,7 @@
             <p class="notice notice-action" role="status">Archived <x-display-date :value="$job->archived_at" /> · read-only</p>
         @endif
         @if ($credentialError)<p class="notice notice-action" role="alert">{{ $credentialError }}</p>@endif
-        @foreach (['retry', 'retry_source', 'retry_destination'] as $field)
+        @foreach (['retry', 'retry_source', 'retry_destination', 'credits'] as $field)
             @error($field)<p class="notice notice-action" role="alert">{{ $message }}</p>@enderror
         @endforeach
         @if ($job->archived_at)
@@ -102,7 +102,15 @@
             @endif
             @if ($job->status === 'preflight_ready' && $preflight)
                 <p class="preflight-estimate"><span>Estimated new messages</span> <strong>{{ number_format($preflight->messages_total) }}</strong></p>
-                @if ($preflightCurrent)
+                @if ($preflightCurrent && ! $hasMailboxCredit)
+                    <p class="notice notice-action" role="status">A mailbox credit is required to start.
+                        @if(auth()->user()?->role === 'admin')
+                            <a href="{{ route('admin.billing', absolute: false) }}">Open billing</a>
+                        @else
+                            Ask your workspace administrator to buy credits.
+                        @endif
+                    </p>
+                @elseif ($preflightCurrent)
                     <form method="post" action="{{ route('operator.preflight.approve', ['id' => $job->id], false) }}">
                         @csrf
                         <input type="hidden" name="preflight_id" value="{{ $preflight->id }}">

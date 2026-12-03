@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the one-command runtime against a disposable database and storage tree."""
+import http.client
 import json
 import os
 import pathlib
@@ -45,6 +46,16 @@ def main():
             assert duplicate.returncode != 0, 'Duplicate runtime was allowed.'
             assert urllib.request.urlopen(f'http://127.0.0.1:{port}/up').status == 200
             print('Development runtime: web startup and duplicate-start protection passed.', flush=True)
+            connection = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+            try:
+                for path, allows_stripe in (('/operator/settings/billing?checkout=returned', True), ('/operator/login', False)):
+                    connection.request('GET', path)
+                    response = connection.getresponse()
+                    policy = response.getheader('Content-Security-Policy', '')
+                    assert ('https://checkout.stripe.com' in policy) == allows_stripe, policy
+                    response.read()
+            finally:
+                connection.close()
             initial = (directory / 'framework/runtime/scheduler.heartbeat').stat().st_mtime
             deadline = time.monotonic() + 75
             while time.monotonic() < deadline:
@@ -60,6 +71,8 @@ def main():
             with sqlite3.connect(database) as db:
                 assert db.execute('SELECT COUNT(*) FROM migration_requests').fetchone()[0] == 0
                 assert db.execute('SELECT COUNT(*) FROM failed_jobs').fetchone()[0] == 0
+            with urllib.request.urlopen(f'http://127.0.0.1:{port}/ready', timeout=5) as response:
+                assert json.load(response) == {'status': 'ready'}
             print('Development runtime: Laravel scheduling, dispatch and queue processing passed.', flush=True)
             previous = json.loads((directory / 'framework/runtime/development.json').read_text())['pid']
             artisan('migrator:dev', 'restart', '--background', '--port=' + str(port))

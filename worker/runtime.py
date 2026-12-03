@@ -12,6 +12,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NAME = re.compile(r'arcane-imap-test-[A-Za-z0-9]{8}')
+BATCH_COPY = '--arcane-batch-copy'
 
 
 def secret_root():
@@ -168,6 +169,15 @@ def native_command(name, run, destination, hosts, arguments):
     hosts_file.write_text('127.0.0.1 localhost ' + ' '.join(hosts) + '\n')
     bundled = ROOT / 'third_party/imapsync'
     tools = ['--ro-bind', str(bundled), '/opt/arcane-tools'] if (bundled / 'imapsync').is_file() else []
+    launcher = RELAY_COMMAND
+    if arguments[:1] == [BATCH_COPY]:
+        arguments = arguments[1:]
+        batched = run / 'imapsync-batch'
+        subprocess.run([sys.executable, str(ROOT / 'worker/build-batched-imapsync.py'),
+                        str(bundled / 'imapsync'), str(ROOT / 'worker/imap-batch.pl'), str(batched)],
+                       stdin=subprocess.DEVNULL, check=True, timeout=10)
+        tools += ['--ro-bind', str(batched), '/opt/arcane-imapsync-batch']
+        launcher = launcher.replace('exec imapsync', 'exec /usr/bin/perl /opt/arcane-imapsync-batch')
     destination_mount = ['--ro-bind', str(destination.parent), '/destination-credentials'] if destination.name == 'access-token' else [
         '--ro-bind', str(destination), '/destination-password']
     return ['/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session',
@@ -186,7 +196,7 @@ def native_command(name, run, destination, hosts, arguments):
             '--clearenv', '--setenv', 'PATH', '/opt/arcane-tools:/usr/local/bin:/usr/bin:/bin',
             '--setenv', 'HOME', '/tmp', '--setenv', 'TMPDIR', '/var/tmp',
             '--setenv', 'LANG', 'C.UTF-8', '--chdir', '/tmp',
-            '/bin/sh', '-ec', RELAY_COMMAND, 'imapsync', *arguments]
+            '/bin/sh', '-ec', launcher, 'imapsync', *arguments]
 
 
 def limits():

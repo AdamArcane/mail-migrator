@@ -18,6 +18,8 @@ use App\Support\SourceMailbox;
 use App\Support\SourceConnection;
 use App\Support\TokenRefreshFailure;
 use App\Support\WorkerLimits;
+use App\Support\HostedCredits;
+use App\Support\HostedWorkspace;
 
 Artisan::command('migrator:notifications {--operations}', function (EmailAlerts $alerts): int {
     $operations = [];
@@ -128,6 +130,12 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
         return 1;
     }
     $id = $this->argument('id');
+    if (HostedWorkspace::enabled()
+        && (in_array($action, ['claim', 'claim-google'], true)
+            || (in_array($action, ['claim-monitor', 'claim-verify'], true) && ! HostedCredits::charged($id)))) {
+        $this->error('The request is not eligible for this hosted worker claim.');
+        return 1;
+    }
     $monitorClaim = $action === 'claim-monitor';
     $monitorRenewal = in_array($action, ['renew-token', 'renew-destination'], true)
         && MigrationAttempt::live($workerAttempt, $id)->whereIn('kind', MigrationMonitoring::KINDS)->exists();
@@ -427,6 +435,13 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                 }
                 $plan = TestJobScope::decode($approved->scope)['resolved_folder_plan'] ?? null;
             }
+            if (! $isPreflight && ! $isVerification && ! HostedCredits::covers($job->id)) {
+                $claim->update([
+                    'status' => 'preflight_ready', 'approved_preflight_id' => null, 'queued_at' => null, 'updated_at' => $now,
+                ]);
+                $this->error('A mailbox credit is required to start this migration.');
+                return 1;
+            }
             $monitorAfterCopy = ! $isPreflight && ! $isVerification && $job->monitoring_hours !== null;
             $limits = WorkerLimits::forRequest($job);
             $limits['retention_hours'] = ! $isPreflight && $scope !== null ? MigrationFollowUpSettings::get()['retention_hours'] : 0;
@@ -447,6 +462,9 @@ Artisan::command('migrator:imap-test {id} {action} {--copied=} {--skipped=} {--r
                 'destination_password' => $isPreflight || $monitorAfterCopy || $retainCredentials ? $job->destination_password : null,
             ]);
             if ($updated === 1) {
+                if (! $isPreflight && ! $isVerification) {
+                    HostedCredits::recordClaim($job->id);
+                }
                 MigrationAttempt::record($attempt, $this->argument('id'), $limits, $isVerification ? 'verify' : ($isPreflight ? 'preflight' : 'copy'), $plan);
                 if ($isPreflight && isset($credentialVersion)) {
                     DB::table('migration_attempts')->where('id', $attempt)->update(['destination_version' => $credentialVersion]);
@@ -715,6 +733,23 @@ Artisan::command('migrator:check-notifications', function (EmailAlerts $alerts):
 Artisan::command('migrator:dev {action=start} {--host=127.0.0.1} {--port=8080} {--background}', function (): int {
     return (new \App\Support\DevelopmentRuntime)->command($this);
 })->purpose('Start, stop or inspect the web app, Laravel queue and scheduler');
+
+Artisan::command('migrator:hosted-invite {email}', function (): int {
+    $email = strtolower(trim($this->argument('email')));
+    if (strlen($email) > 254 || ! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $this->error('Enter a valid email address.');
+        return 1;
+    }
+    $code = HostedWorkspace::invite($email);
+    if ($code === null) {
+        $this->error('Registration codes are available for new hosted installations.');
+        return 1;
+    }
+    $this->line(route('hosted.register'));
+    $this->line($code);
+    $this->info('Share the registration page and one-time code privately with '.$email.'. The code expires in 24 hours.');
+    return 0;
+})->purpose('Invite the first administrator of a hosted installation');
 
 Artisan::command('migrator:operator {email?} {--role= : admin or operator} {--disable : Disable access} {--password : Set or reset password}', function (): int {
     if (! $this->argument('email')) {

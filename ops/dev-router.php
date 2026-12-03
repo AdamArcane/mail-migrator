@@ -11,7 +11,10 @@ if (! preg_match('~^/embed/[a-f0-9]{64}$~D', $path)) {
     header('X-Frame-Options: DENY');
 }
 if (! preg_match('~^/(?:embed/[a-f0-9]{64}|operator(?:/requests/[a-f0-9-]{36}/links)?)$~D', $path)) {
-    header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self' https://accounts.google.com https://login.microsoftonline.com; frame-ancestors 'none'");
+    $formTargets = $path === '/operator/settings/billing'
+        ? "'self' https://checkout.stripe.com"
+        : "'self' https://accounts.google.com https://login.microsoftonline.com";
+    header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action {$formTargets}; frame-ancestors 'none'");
 }
 $file = realpath($public.$path);
 if ($file && str_starts_with($file, $public.'/') && is_file($file) && ! str_contains($path, '/.') && pathinfo($file, PATHINFO_EXTENSION) !== 'php') {

@@ -197,7 +197,7 @@ configuration and a unique `APP_KEY`, then:
 
 ```sh
 docker compose build
-docker compose run --rm --no-deps app php artisan migrate --force
+docker compose run --rm --no-deps --user www-data app php artisan migrate --force
 docker compose up -d
 ```
 
@@ -229,13 +229,14 @@ python3 tests/setup_smoke.py
 The native worker smoke check uses temporary local TLS IMAP fixtures, verifies
 filesystem/network isolation and process-tree cancellation, and needs no sudo.
 The development smoke check uses a disposable database/storage tree and checks
-start, duplicate protection, Laravel scheduling/queue processing, and shutdown.
+start, duplicate protection, Laravel scheduling and queue processing, HTTP
+readiness, and shutdown.
 Neither connects to real mailboxes or sends test email.
 
 After `docker compose build`, `python3 tests/distribution_runtime_smoke.py` checks
 the complete packaged stack using fixture configuration, a free port and temporary
 project volumes. It requires Docker access and removes only its own fixture
-resources. It also tests sidecar TLS and confirmed cancellation.
+resources. It checks HTTP readiness, sidecar TLS, and confirmed cancellation.
 
 In a disposable Compose installation, validate the packaged transfer path with:
 
