@@ -1,4 +1,4 @@
-# Arcane Tech Mail Migrator
+# ArcaneX Mail Migrator
 
 A self-hosted Laravel app for operator-managed email migration. Recipients connect
 their source mailbox, then an operator reviews the connection, destination and
